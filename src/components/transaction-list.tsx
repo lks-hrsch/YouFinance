@@ -7,9 +7,8 @@ import { Card, CardContent } from "@/components/ui/card";
 import type { TransactionWithProviders } from "../models/typeshare_definitions";
 
 const TransactionListComponent: React.FC = () => {
-  const [transactions, setTransactions] = useState<TransactionWithProviders[]>(
-    []
-  );
+  const [transactions, setTransactions] =
+    useState<TransactionWithProviders[]>();
 
   useEffect(() => {
     const fetchTransactions = async () => {
@@ -51,7 +50,7 @@ const TransactionListComponent: React.FC = () => {
               </tr>
             </thead>
             <tbody>
-              {transactions.map(({ transaction, providers }, index) => {
+              {transactions?.map(({ transaction, providers }, index) => {
                 const isLast = index === transactions.length - 1;
                 const rowClasses = isLast ? "" : "border-b border-slate-100";
                 const amountDisplay = (transaction.amount_minor / 100).toFixed(
@@ -122,6 +121,11 @@ const TransactionListComponent: React.FC = () => {
               })}
             </tbody>
           </table>
+          {transactions?.length === 0 && (
+            <p className="p-4 text-muted-foreground text-sm">
+              No transactions yet. Connect a bank in the settings, then sync.
+            </p>
+          )}
         </div>
       </CardContent>
     </Card>
