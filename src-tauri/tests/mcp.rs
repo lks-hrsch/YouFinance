@@ -26,7 +26,11 @@ use serde_json::{
 };
 
 const DEMO_PLAN: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../doc/examples/demo-plan.json");
-const CHARTS: [&str; 8] = [
+const DEMO_TRANSACTIONS: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../doc/examples/transactions/main-account.csv"
+);
+const CHARTS: [&str; 9] = [
     "expenses",
     "budget",
     "net_worth",
@@ -35,6 +39,7 @@ const CHARTS: [&str; 8] = [
     "emergency_fund",
     "goals",
     "yearly_costs",
+    "spending",
 ];
 
 /// An empty directory that disappears with the test.
@@ -151,6 +156,11 @@ fn an_agent_can_import_a_plan_and_ask_everything() {
 
     let imported = client.call("import_plan", json!({ "path": DEMO_PLAN }));
     assert!(imported.get("isError").is_none(), "{imported}");
+    let imported = client.call(
+        "import_transactions",
+        json!({ "account": "Main account", "path": DEMO_TRANSACTIONS }),
+    );
+    assert_eq!(imported["structuredContent"]["warnings"], json!([]), "{imported}");
 
     for tool in client.tools() {
         let name = tool["name"].as_str().unwrap();

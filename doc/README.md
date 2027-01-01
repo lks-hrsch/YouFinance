@@ -22,6 +22,9 @@ Welcome to the YouFinance documentation directory. This folder contains structur
 - **[Agent Access over MCP](./features/agent-access-over-mcp.md)**
   - The MCP server that gives an agent the same tools the app uses, including charts as images.
 
+- **[Transactions and Recurring Payments](./features/recurring-payments.md)**
+  - How transactions are imported without duplicates, how payments that come back are found and connected with the budget, and what is left until payday.
+
 ## 📝 Documenting New Features
 
 When expanding YouFinance structures, please create a dedicated markdown document within the `features/` subdirectory and formally link it here to maintain an accessible, high-level project map.
@@ -66,6 +69,7 @@ erDiagram
     SECURITIES ||--o{ POSITIONS : held_as
     SECURITIES ||--o{ FUND_HOLDINGS : consists_of
     POTS |o..o{ BUDGET_ITEMS : "receives share of (by name)"
+    TRANSACTIONS ||..o| TRANSACTION_DETAILS : described_by
 
     PROVIDERS {
         int id PK
@@ -166,6 +170,12 @@ erDiagram
         string valid_to
         int sort_order
         string note
+        string payee
+    }
+
+    TRANSACTION_DETAILS {
+        int transaction_id PK
+        bool own_transfer
     }
 
     POTS {

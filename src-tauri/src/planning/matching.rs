@@ -841,6 +841,7 @@ fn recurring_payment(plan: &Plan, index: usize, stream: &Stream) -> RecurringPay
 #[cfg(test)]
 mod tests {
     use rstest::rstest;
+    use serde_json::json;
 
     use super::{
         super::{
@@ -849,6 +850,8 @@ mod tests {
                 reserve_target,
                 upcoming_payments,
             },
+            store,
+            tools,
         },
         *,
     };
@@ -1179,5 +1182,77 @@ mod tests {
         others.push(("2026-12-04", -3.0, "Bakery", ""));
         assert_eq!(state(&others, "2026-12-05"), BillState::Open);
         assert_eq!(state(&QUARTERS, "2026-12-05"), BillState::Booked);
+    }
+
+    // --- the demo data ---
+
+    /// The demo plan with its transactions on 1 January 2027, and changes to the plan before it is imported.
+    fn demo(change: impl Fn(&mut serde_json::Map<String, serde_json::Value>)) -> Plan {
+        let examples = concat!(env!("CARGO_MANIFEST_DIR"), "/../doc/examples");
+        let mut plan: serde_json::Value =
+            serde_json::from_str(include_str!("../../../doc/examples/demo-plan.json")).unwrap();
+        plan["budget_items"].as_array_mut().unwrap().iter_mut().for_each(|item| change(item.as_object_mut().unwrap()));
+        let mut connection = crate::database::test_connection();
+        tools::run(&mut connection, "import_plan", json!({ "plan": plan })).unwrap();
+        for account in
+            ["Main account", "Bills account", "Daily life card", "Savings account", "Holiday savings", "Cat savings"]
+        {
+            let path = format!("{examples}/transactions/{}.csv", account.to_lowercase().replace(' ', "-"));
+            for added in [true, false] {
+                let input = json!({ "account": account, "path": path });
+                let summary = tools::run(&mut connection, "import_transactions", input).unwrap();
+                assert_eq!((&summary["warnings"], summary["added"] != 0), (&json!([]), added), "{summary}");
+            }
+        }
+        store::load(&mut connection, day("2027-01-01")).unwrap()
+    }
+
+    /// Nobody has to enter when something is due: the transactions say the same as the plan.
+    #[test]
+    fn the_demo_plan_works_without_due_dates() {
+        let entered = demo(|_| {});
+        let derived = demo(|item| {
+            item.remove("due_date");
+            item.remove("debit");
+        });
+        let is_due = |plan: &Plan, item: &Row<BudgetItem>| {
+            let next = super::super::budget::due_dates(&completed(plan, item), plan.today).next();
+            next.map(working_day)
+        };
+        for (entered_item, derived_item) in entered.items.iter().zip(&derived.items) {
+            if let Some(expected) = is_due(&entered, entered_item) {
+                // a single booking after a weekend does not tell on which day of the weekend the bill was due
+                let found = is_due(&derived, derived_item).unwrap_or_else(|| panic!("{}", entered_item.name));
+                let days = (found.0 - expected.0).num_days();
+                assert!((0..=1).contains(&days), "{}: {found} instead of {expected}", entered_item.name);
+            }
+            assert_eq!(completed(&derived, derived_item).debit, entered_item.debit, "{}", entered_item.name);
+        }
+        let [entered, derived] = [&entered, &derived].map(|plan| reserve_target(plan, plan.today));
+        assert_eq!((derived.target, derived.difference), (Some(euros(202.29)), Some(euros(-50.43))));
+        assert_eq!((derived.target, derived.missing), (entered.target, entered.missing));
+    }
+
+    #[test]
+    fn the_demo_transactions_show_what_recurring_payments_are() {
+        let plan = demo(|_| {});
+        let view = recurring_payments(&plan, RecurringInput { include_ended: true, ..Default::default() }).unwrap();
+        let called = |text: &str| {
+            let of = |payment: &&RecurringPayment| payment.payee.contains(text) && payment.direction == Direction::Out;
+            view.payments.iter().filter(of).collect::<Vec<_>>()
+        };
+        let music = called("Tonwelle")[0];
+        assert_eq!((music.amount_before, music.changed_on), (Some(euros(14.99)), Some(day("2026-09-21"))));
+        // two contracts with one insurer, and a shop behind a payment service
+        assert_eq!(called("Muster Versicherung").len(), 2);
+        assert_eq!(called("Fotomuster")[0].amount, euros(3.99));
+        assert_eq!(called("Lichtspiel")[0].status, StreamStatus::Ended);
+        // groceries are irregular, and transfers to my own pots are no spending
+        assert!(called("FRISCHMARKT").is_empty() && called("Cafe").is_empty());
+        let transfers = called("Alex Example");
+        assert!(transfers.len() == 5 && transfers.iter().all(|one| one.own_transfer && one.other_account.is_some()));
+        assert_eq!(view.items_without_transactions, []);
+        let not_planned: Vec<_> = not_in_plan(&plan).map(|stream| stream.payee.as_str()).collect();
+        assert_eq!(not_planned, ["Fotomuster", "Demo Loan Bank"]);
     }
 }

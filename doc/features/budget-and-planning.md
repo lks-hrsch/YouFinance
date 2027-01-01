@@ -23,7 +23,8 @@ transaction: it works completely or changes nothing. `dry_run` checks a file wit
 
 Balances come from the plan file or are entered by hand. An import adds to the known balances and replaces those of the same
 day. An account with imported statements also takes them from the balance after each booking in euros, and a depot without a
-recorded balance is worth the sum of its positions. Connecting more sources is a later step.
+recorded balance is worth the sum of its positions. Transactions themselves are
+[a topic of their own](./recurring-payments.md).
 
 ## Budget items
 
@@ -41,11 +42,12 @@ follows from that.
 | `covered_by_emergency_fund` | Costs that go on without income; their sum is what the emergency fund has to cover per month |
 | `paid_by` | Somebody else pays all of it: listed, but not part of the budget |
 | `valid_from`, `valid_to` | A changed amount is a new version of the item, so past months keep their figures |
-| `due_date`, `debit`, `others_pay_days_after` | Needed for the bills account, see below |
+| `payee` | Identifies the transactions of the item if its name does not, see [Recurring payments](./recurring-payments.md#connection-with-the-budget) |
+| `due_date`, `debit`, `others_pay_days_after` | Needed for the bills account, see below. The first two come from the transactions if they show them |
 
 The versions of an item never overlap. If the start of a version moves, the end of the one before moves along. A new last day
 ends the item, later versions are removed. Deleting a later version undoes that change, deleting the first one deletes the item.
-Name and place in the list apply to all versions.
+Name, payee and place in the list apply to all versions.
 
 ## Transfers on payday
 
@@ -73,8 +75,11 @@ not count yet.
 
 This needs the account and its pots, the refill day, a due date for every item and, for split costs, whether the full amount
 leaves the account and when the others pay. **If something is missing, there is no target**, only an amount it has to be at
-least and a list of what is missing. Bookings are not matched yet: a due date in
-the past counts as paid, and a bill paid early still counts until its due date.
+least and a list of what is missing.
+
+Due dates come from the plan or, if none is entered, from the [transactions](./recurring-payments.md). Where an item has
+transactions, they also decide whether a bill is paid: one that came early no longer counts, and one that is late still does.
+Without transactions, a due date in the past counts as paid.
 
 ## Wealth, emergency fund, goals
 

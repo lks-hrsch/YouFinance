@@ -59,6 +59,9 @@ claude mcp add youfinance-demo -- /path/to/youfinance-mcp --db /tmp/youfinance-d
 - Can I pay all bills from the account for bills until summer?
 - How long would my emergency fund last?
 - Streaming costs 12.99 € from March on. Please change that.
+- What did I pay to the insurer last year, and what did I spend in November?
+- Which contracts do I have that are not in my budget?
+- How much can I spend until my next salary?
 
 ## Tools
 

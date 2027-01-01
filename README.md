@@ -12,7 +12,8 @@ A simple, secure, and self-hosted personal finance manager. YouFinance gives you
 - **Portfolio breakdown**: funds and ETFs resolved into single companies, to the cent
 - **Wealth**: net worth, emergency fund, loans, joint accounts, things that lose value, saver's allowance
 - **Goals**: steps, milestones, financial independence, and what happens if you save more
-- **Transactions** from CSV, MT940 and GoCardless
+- **Transactions** from CSV, MT940 and GoCardless, or handed over by your agent
+- **Recurring payments**: found in the transactions, with the next due date, price changes, and what is left until payday
 
 To look around with made-up data, start the app with its own database and import [`doc/examples/demo-plan.json`](./doc/examples/demo-plan.json) under Settings → Plan & assumptions:
 
