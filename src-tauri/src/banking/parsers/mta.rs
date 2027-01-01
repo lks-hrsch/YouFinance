@@ -3,6 +3,23 @@ use std::io::Read;
 
 use crate::banking::utils::normalize_date;
 
+/// Whether money leaves the account, and where the amount starts. After the value date and maybe the booking date follow
+/// D (debit) or C (credit), with an R in front if that is taken back, and maybe the third letter of the currency.
+fn debit_mark(tag61: &str) -> Option<(bool, usize)> {
+    let start = tag61.find(|c: char| !c.is_ascii_digit())?;
+    let letters: String = tag61[start..].chars().take_while(|c| c.is_ascii_alphabetic()).collect();
+    let (is_reversed, mark) = match letters.strip_prefix('R') {
+        Some(rest) => (true, rest),
+        None => (false, letters.as_str()),
+    };
+    let is_debit = match mark.chars().next()? {
+        'D' => true,
+        'C' => false,
+        _ => return None,
+    };
+    Some((is_debit != is_reversed, start + letters.len()))
+}
+
 pub fn parse_mta<R: Read>(mut reader: R, bank_account_id: i32) -> Result<Vec<NewTransaction>, String> {
     let mut contents = String::new();
     reader.read_to_string(&mut contents).map_err(|e| e.to_string())?;
@@ -68,7 +85,9 @@ pub fn parse_mta<R: Read>(mut reader: R, bank_account_id: i32) -> Result<Vec<New
                 pending_61 = Some(val);
             } else if tag == "86" {
                 if let Some(tag61) = pending_61.take() {
-                    if tag61.len() < 10 { continue; }
+                    if !tag61.get(..10).is_some_and(str::is_ascii) {
+                        return Err(format!("MT940: '{}' is not a transaction", tag61));
+                    }
                     
                     let yy = &tag61[0..2];
                     let mm = &tag61[2..4];
@@ -85,21 +104,9 @@ pub fn parse_mta<R: Read>(mut reader: R, bank_account_id: i32) -> Result<Vec<New
                         None
                     };
 
-                    let mut is_dr = true;
-                    let mut amount_start = 6;
-                    if let Some(dr_idx) = tag61.find("DR") {
-                        is_dr = true;
-                        amount_start = dr_idx + 2;
-                    } else if let Some(cr_idx) = tag61.find("CR") {
-                        is_dr = false;
-                        amount_start = cr_idx + 2;
-                    } else if let Some(rc_idx) = tag61.find("RC") {
-                        is_dr = false;
-                        amount_start = rc_idx + 2;
-                    } else if let Some(rd_idx) = tag61.find("RD") {
-                        is_dr = true;
-                        amount_start = rd_idx + 2;
-                    }
+                    let Some((is_dr, amount_start)) = debit_mark(&tag61) else {
+                        return Err(format!("MT940: no amount in '{}'", tag61));
+                    };
 
                     let mut amount_end = amount_start;
                     for c in tag61[amount_start..].chars() {
@@ -129,9 +136,8 @@ pub fn parse_mta<R: Read>(mut reader: R, bank_account_id: i32) -> Result<Vec<New
 
                     let parts: Vec<&str> = val.split('?').collect();
                     for part in parts {
-                        if part.len() < 2 { continue; }
-                        let code = &part[0..2];
-                        let part_val = &part[2..];
+                        // a text can go on with any letter, also with one of two bytes
+                        let (Some(code), Some(part_val)) = (part.get(0..2), part.get(2..)) else { continue };
 
                         if code == "00" {
                             title = part_val.to_string();
@@ -271,6 +277,21 @@ mod tests {
         assert_eq!(tx.creditor_bic.as_deref(), expected_bic);
         assert_eq!(tx.creditor_iban.as_deref(), expected_iban);
         assert_eq!(tx.bank_account_id, expected_account);
+    }
+
+    #[rstest]
+    #[case::debit("2401100110D46,55NDDTKREF+", -4655)]
+    #[case::credit("2401100110C46,55NTRFKREF+", 4655)]
+    #[case::without_booking_date("240110D46,NDDTKREF+", -4600)]
+    #[case::currency_letter("2401100110CR1234,5NTRFKREF+", 123450)]
+    // a debit that is taken back comes in again, and the other way round
+    #[case::reversed_debit("2401100110RD46,55NDDTKREF+", 4655)]
+    #[case::reversed_credit("2401100110RCR46,55NTRFKREF+", -4655)]
+    // the letters of the reference are not a mark
+    #[case::reference("2401100110C46,55NDDTDRINK", 4655)]
+    fn test_debit_and_credit_marks(#[case] tag61: &str, #[case] expected: i32) {
+        let data = format!(":20:X\n:61:{}\n:86:105?00TEXT?üTEXT\n-", tag61);
+        assert_eq!(parse_mta(Cursor::new(data), 1).unwrap()[0].amount_minor, expected);
     }
 
     #[test]
