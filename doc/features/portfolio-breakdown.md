@@ -21,8 +21,8 @@ Fund issuers publish what a fund consists of. Download the file from the product
 | iShares   | "Download holdings"      | `.xls` (really XML) |
 | SPDR      | daily holdings           | `.xlsx`             |
 | Xtrackers | constituents             | `.xlsx`             |
-| Amundi    | "Komponenten des ETFs"   | as offered          |
-| Invesco   | holdings, "export data"  | as offered          |
+| Amundi    | "Komponenten des ETFs"   | `.xlsx`             |
+| Invesco   | holdings, "show all", then "export data" | `.xlsx` |
 
 Any other CSV, TSV or `.xlsx` file works as well if it has a table with names and weights. Save old Excel files (a real
 `.xls`) as `.xlsx` first.

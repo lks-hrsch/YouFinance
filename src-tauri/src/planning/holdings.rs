@@ -234,6 +234,7 @@ fn total_by_weight(holdings: &[Holding], sum: f64, weight_unit: impl Fn(f64) -> 
 // What issuers call their columns, best first
 const NAME: &[&str] = &[
     "name",
+    "full name",
     "security name",
     "holding name",
     "bezeichnung",
@@ -555,6 +556,19 @@ mod tests {
         Unassigned\tU.S. Dollar\t0.5\tUnited States\tUnassigned\tUnassigned\n\
         Unassigned\tSwiss Franc\t-\tSwitzerland\tUnassigned\tUnassigned\n\
         \tTotal\t100\n\nMarketing communication\n";
+
+    /// The layout of Invesco, as a table.
+    #[test]
+    fn reads_the_export_of_invesco() {
+        let text = "Example UCITS ETF Acc\nData as of 31/12/2026\n\nFull name\tISIN\tWeight\n\
+                    EXAMPLE INC USD0.00001\tUS0378331005\t0.9975\nCash and/or Derivatives\t\t0.0025\n";
+        let file = read(text.as_bytes()).unwrap();
+        assert_eq!(
+            lines(&file),
+            [("EXAMPLE INC USD0.00001", Some("US0378331005"), 99.75), ("Cash and/or Derivatives", None, 0.25)]
+        );
+        assert_eq!(file.as_of, day("2026-12-31"));
+    }
 
     #[test]
     fn reads_what_stands_above_the_table_and_ignores_the_rest() {
