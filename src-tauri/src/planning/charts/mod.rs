@@ -1,6 +1,7 @@
 //! Charts as images, for the chat. All figures come from the other modules; here they only get a form and a sentence.
 
 use super::{
+    bookings,
     breakdown,
     budget,
     goals,
@@ -47,6 +48,7 @@ pub fn chart(plan: &Plan, input: ChartInput) -> Result<Chart> {
         ChartKind::EmergencyFund => emergency_fund(&wealth::emergency_fund(plan, plan.today)),
         ChartKind::Goals => milestones(&goals::goals(plan).milestones),
         ChartKind::YearlyCosts => yearly_costs(&budget::yearly_costs(plan, month)),
+        ChartKind::Spending => spending(plan, month),
     }?;
     Ok(Chart { png: drawing.canvas.png()?, title: drawing.title, summary: drawing.summary })
 }
@@ -183,6 +185,45 @@ fn yearly_costs(view: &YearlyCostsView) -> Result<Drawing> {
     if !view.due_date_unknown.is_empty() {
         drawing.note(&format!("Missing, because the due date is unknown: {}.", view.due_date_unknown.join(", ")));
     }
+    Ok(drawing)
+}
+
+/// The twelve months up to this one, as far as there are transactions.
+fn spending(plan: &Plan, month: Month) -> Result<Drawing> {
+    let paid = bookings::transactions(
+        plan,
+        TransactionsInput {
+            direction: Some(Direction::Out),
+            from: Some(month.add(-11).first()),
+            to: Some(month.last()),
+            group_by: Some(TransactionGroupBy::Month),
+            ..Default::default()
+        },
+    )?;
+    let (Some(first), Some(last)) = (paid.groups.first(), paid.groups.last()) else {
+        return Err("there are no transactions yet in these months, see import_transactions".to_string());
+    };
+    let (first, last): (Month, Month) = (first.label.parse()?, last.label.parse()?);
+    let months: Vec<(Month, Money)> = (0..12)
+        .map(|n| first.add(n))
+        .take_while(|month| *month <= last)
+        .map(|month| {
+            let of_month = paid.groups.iter().filter(|group| group.label == month.to_string());
+            (month, of_month.map(|group| group.total.money_out).sum())
+        })
+        .collect();
+    let average = Money::from_cents(paid.total.money_out.cents() / months.len() as f64);
+    let (most, amount) = months.iter().copied().max_by_key(|(_, amount)| *amount).unwrap_or_default();
+    let mut drawing = Drawing::new(
+        "Spending by month",
+        format!("{} a month on average, the most in {} with {}.", money(average), month_name(most), money(amount)),
+    );
+    let labels = months.iter().map(|(month, amount)| (month.first().0.format("%b").to_string(), *amount));
+    columns(&mut drawing.canvas, &labels.collect::<Vec<_>>());
+    drawing.note(
+        "From the transactions, in whole euros. Without transfers between my own accounts, joint accounts, and money that \
+         came back.",
+    );
     Ok(drawing)
 }
 

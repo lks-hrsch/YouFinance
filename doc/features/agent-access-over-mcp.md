@@ -126,6 +126,7 @@ neither the app nor installed fonts.
 | `emergency_fund` | How many months it covers, and the target |
 | `goals` | Progress of the milestones |
 | `yearly_costs` | Bills that are not paid monthly, by month |
+| `spending` | What was really paid in each of the last twelve months, from the transactions |
 
 ![Portfolio by company, as the tool returns it](../images/chart-breakdown.webp)
 

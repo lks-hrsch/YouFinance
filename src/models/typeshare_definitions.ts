@@ -458,11 +458,13 @@ export enum ChartKind {
 	Goals = "goals",
 	/** Bills by month */
 	YearlyCosts = "yearly_costs",
+	/** What was really paid in each of the last twelve months, from the transactions */
+	Spending = "spending",
 }
 
 export interface ChartInput {
 	kind: ChartKind;
-	/** Month of the budget charts */
+	/** Month of the budget charts; spending: the last month */
 	month?: Month;
 	/** breakdown: what to group by */
 	by?: BreakdownBy;

@@ -103,6 +103,8 @@ pub enum ChartKind {
     Goals,
     /// Bills by month
     YearlyCosts,
+    /// What was really paid in each of the last twelve months, from the transactions
+    Spending,
 }
 
 #[skip_serializing_none]
@@ -111,7 +113,7 @@ pub enum ChartKind {
 #[serde(deny_unknown_fields)]
 pub struct ChartInput {
     pub kind: ChartKind,
-    /// Month of the budget charts
+    /// Month of the budget charts; spending: the last month
     pub month: Option<Month>,
     /// breakdown: what to group by
     #[serde(default)]

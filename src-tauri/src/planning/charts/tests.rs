@@ -323,3 +323,28 @@ fn the_demo_plan_has_a_message_for_every_chart() {
 fn json(input: &str) -> ChartInput {
     serde_json::from_str(input).unwrap()
 }
+
+#[test]
+fn spending_comes_from_the_transactions() {
+    let booking = |day: &str, amount: f64| bookings::Booking {
+        account_id: 1,
+        day: day.parse().unwrap(),
+        amount: euros(amount),
+        currency: "EUR".to_string(),
+        ..Default::default()
+    };
+    let plan = Plan {
+        bookings: vec![
+            booking("2026-09-05", -100.0),
+            booking("2026-11-05", -350.0),
+            booking("2026-11-06", 3000.0),
+            booking("2026-12-05", -150.0),
+        ],
+        ..Default::default()
+    };
+    assert_eq!(
+        summary(spending(&plan, month("2026-12"))),
+        "150.00 € a month on average, the most in November 2026 with 350.00 €."
+    );
+    assert!(problem(spending(&Plan::default(), month("2026-12"))).contains("no transactions"));
+}
