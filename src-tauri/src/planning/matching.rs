@@ -244,11 +244,14 @@ pub fn booked(plan: &Plan, item: &Row<BudgetItem>) -> Option<Booked> {
     let stream = found.stream.map(|stream| &plan.found().streams[stream]);
     let amount = stream.map_or(Money(last.amount.0.abs()), |stream| stream.last_amount);
     let completed = completed(plan, item);
+    let due_date = completed.due_date.filter(|_| item.due_date.is_none());
+    let seen_once = found.bookings.len() + found.others.len() == 1;
     Some(Booked {
         payee: stream.map_or_else(|| shown_name(last), |stream| stream.payee.clone()),
         account: plan.account(last.account_id).map(|account| account.name.clone()).unwrap_or_default(),
         matched_by: found.by,
-        due_date: completed.due_date.filter(|_| item.due_date.is_none()),
+        due_date,
+        due_is_rough: due_date.is_some() && seen_once && item.interval_months >= 6,
         debit: completed.data.debit.filter(|_| item.debit.is_none()),
         last: last.day,
         amount,
@@ -1541,6 +1544,19 @@ mod tests {
     fn who_is_debited_is_not_guessed(#[case] amount: f64, #[case] debit: Option<Debit>) {
         let item = BudgetItem { split_by: 2.0, payee: Some("Nordnetz".to_string()), ..cost("Strom", 100.0, 1) };
         assert_eq!(of(&plan([item], &monthly(&TENTH, amount, "Nordnetz AG", "")), 1).unwrap().debit, debit);
+    }
+
+    #[rstest]
+    #[case::yearly_once(12, &["2026-05-04"], Some(true))]
+    #[case::yearly_twice(12, &["2025-06-20", "2026-05-04"], Some(false))]
+    #[case::monthly_once(1, &["2026-12-10"], Some(false))]
+    #[case::too_long_ago(12, &["2024-05-04"], Some(false))]
+    fn one_bill_tells_the_date_roughly(#[case] interval: i32, #[case] days: &[&str], #[case] expected: Option<bool>) {
+        let mut bookings = monthly(days, -80.0, "Seaguard", "");
+        bookings.push(("2026-12-14", -3.0, "Bakery", ""));
+        let item = BudgetItem { payee: Some("Seaguard".to_string()), ..cost("Car", 80.0, interval) };
+        let plan = plan([item], &bookings);
+        assert_eq!(booked(&plan, &plan.items[0]).map(|booked| booked.due_is_rough), expected);
     }
 
     /// Bills of earlier years belong to the item, but say nothing about the next one.

@@ -25,14 +25,18 @@ export default function DueDate({
   const last = booked
     ? `, last ${date(booked.last)}: ${euro(booked.amount)}, ${booked.payee}`
     : "";
+  const rough = booked?.due_is_rough
+    ? ". Booked only once so far, so the next one can come weeks earlier"
+    : "";
   return (
     <span
       className="inline-flex items-center gap-1"
-      title={`From the transactions${last}`}
+      title={`From the transactions${last}${rough}`}
     >
       <Landmark aria-hidden className="size-3 opacity-70" />
+      {rough && "about "}
       {date(day, withoutYear)}
-      <span className="sr-only">, from the transactions</span>
+      <span className="sr-only">, from the transactions{rough}</span>
     </span>
   );
 }

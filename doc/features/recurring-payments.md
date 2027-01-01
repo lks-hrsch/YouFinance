@@ -71,7 +71,8 @@ An item of the budget finds its transactions by the first of these that fits:
 4. **The exact amount in the same rhythm**, if only one payment and only one item fit.
 
 The plan knows the interval. So for a bill every 6 or 12 months, or one with a `payee`, a single payment in the last interval is
-enough to know when the next one is due. Costs that depend on behaviour, such as food, collect their transactions through
+enough to know when the next one is due. For a bill every 6 or 12 months that date is a rough one (`due_is_rough`): the first
+bill of a contract is often late, so the next one can come weeks earlier. Costs that depend on behaviour, such as food, collect their transactions through
 `payee`, everything from these payees, but get no due date.
 
 If two items want the same payment, the one whose amount fits better gets it, or the one with the longer name. If both fit

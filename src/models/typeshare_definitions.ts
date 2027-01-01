@@ -176,6 +176,11 @@ export interface Booked {
 	matched_by: MatchedBy;
 	/** The due date that is used, because none is entered */
 	due_date?: Day;
+	/**
+	 * A bill every 6 or 12 months that was booked only once. The next one can come weeks earlier, because the first bill of
+	 * a contract is often late.
+	 */
+	due_is_rough: boolean;
 	/** Split costs: what the transactions show, because it is not entered */
 	debit?: Debit;
 	/** Last transaction */

@@ -57,6 +57,9 @@ pub struct Booked {
     pub matched_by: MatchedBy,
     /// The due date that is used, because none is entered
     pub due_date: Option<Day>,
+    /// A bill every 6 or 12 months that was booked only once. The next one can come weeks earlier, because the first bill of
+    /// a contract is often late.
+    pub due_is_rough: bool,
     /// Split costs: what the transactions show, because it is not entered
     pub debit: Option<Debit>,
     /// Last transaction
