@@ -102,6 +102,20 @@ pots count as payments. Food and other irregular spending is not set aside.
 `missing` says what makes the answer uncertain: no salary found, a balance that is older than the last transactions or than a
 week, or a bill that is only in the plan.
 
+## In the app
+
+- **Transactions → All transactions**: search, filters, sums and the development per month, one by one or grouped by month,
+  payee or budget item. *Import statement* adds a file and says what was new.
+- **Transactions → Recurring payments**: what comes back, how often, when next, and which budget item it is. A row opens to the
+  payments behind it. At the top are the questions only you can answer. One click stores the `payee` with the item and can be
+  undone; *Add to budget* opens a new item that is already filled in.
+- **Budget**: a due date with the sign of a bank comes from the transactions and is not stored. Where the bank books another
+  amount, the line offers to use it from the month of the change; the months before keep theirs. *Recognise by* in an item is
+  its `payee`.
+- **Overview → Until payday**: what is left, per day, and what is still expected. Without transactions the panel is not there.
+
+![Recurring payments with made-up data](../images/recurring-payments.webp)
+
 ## Limits
 
 - Weekly payments are not found, and neither are payments every 4 weeks.
