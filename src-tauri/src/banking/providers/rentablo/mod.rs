@@ -78,8 +78,10 @@ impl RentabloEnvironment {
 }
 
 fn http_client() -> Result<Client, ApiError> {
-    // Without redirects, so that the password is never forwarded to another address.
+    // Without redirects, so that the password is never forwarded to another address. Only encrypted,
+    // except for the local stand-in of developers and tests.
     Ok(Client::builder()
+        .https_only(!cfg!(any(debug_assertions, test)))
         .timeout(Duration::from_secs(60))
         .redirect(reqwest::redirect::Policy::none())
         .build()?)

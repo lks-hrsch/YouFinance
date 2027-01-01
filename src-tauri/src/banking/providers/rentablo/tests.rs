@@ -29,6 +29,11 @@ fn signed_in(server: &TestServer) -> Rentablo {
     }
 }
 
+/// Made up anew in every run.
+fn password() -> String {
+    format!("pw-{:?}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos())
+}
+
 fn error_text<T>(result: Result<T, ApiError>) -> String {
     match result {
         Ok(_) => panic!("expected an error"),
@@ -57,14 +62,16 @@ fn transaction(id: i64, kind: &str, amount: f64) -> serde_json::Value {
 
 #[test]
 fn sign_in_sends_the_password_once_and_keeps_only_tokens() {
-    let server = TestServer::start(|request| {
+    let password = password();
+    let expected = json!({"grant_type": "password", "username": "erika@example.org", "password": password});
+    let server = TestServer::start(move |request| {
         let body: serde_json::Value = serde_json::from_str(&request.body).unwrap();
         assert_eq!(request.target, "/api/oauth/access_token");
-        assert_eq!(body, json!({"grant_type": "password", "username": "erika@example.org", "password": "geheim"}));
+        assert_eq!(body, expected);
         (200, json!({"access_token": "a1", "refresh_token": "r1", "username": "erika", "token_type": "Bearer"}).to_string())
     });
 
-    let rentablo = block_on(Rentablo::sign_in_at(&server.base_url, "erika@example.org", "geheim")).unwrap();
+    let rentablo = block_on(Rentablo::sign_in_at(&server.base_url, "erika@example.org", &password)).unwrap();
 
     assert_eq!(rentablo.access_token, "a1");
     assert_eq!(rentablo.refresh_token(), "r1");
@@ -75,14 +82,16 @@ fn sign_in_sends_the_password_once_and_keeps_only_tokens() {
 #[case(401, "{}", "E-mail or password is not correct")]
 #[case(202, r#"{"secret":"s","authMethod":"TOTP"}"#, "two-factor")]
 #[case(417, "{}", "deactivated")]
-#[case(503, "<html>erika@example.org geheim</html>", "HTTP 503")]
-#[case(200, r#"{"access_token":"geheim"}"#, "no refresh token")]
+#[case(503, "<html>erika@example.org PASSWORD</html>", "HTTP 503")]
+#[case(200, r#"{"access_token":"PASSWORD"}"#, "no refresh token")]
 fn failed_sign_in_is_explained_without_leaking(#[case] status: u16, #[case] body: &'static str, #[case] expected: &str) {
-    let server = TestServer::start(move |_| (status, body.into()));
-    let message = error_text(block_on(Rentablo::sign_in_at(&server.base_url, "erika@example.org", "geheim")));
+    let password = password();
+    let reply = body.replace("PASSWORD", &password);
+    let server = TestServer::start(move |_| (status, reply.clone()));
+    let message = error_text(block_on(Rentablo::sign_in_at(&server.base_url, "erika@example.org", &password)));
 
     assert!(message.contains(expected), "{message}");
-    assert!(!message.contains("geheim"), "{message}");
+    assert!(!message.contains(&password), "{message}");
 }
 
 #[rstest]
