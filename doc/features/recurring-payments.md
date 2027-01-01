@@ -35,8 +35,9 @@ Joint accounts are not own accounts here. Their payments are listed, but they ar
 ## What is recurring
 
 Transactions are taken apart by account, direction, currency and payee. The payee is the IBAN or the name without legal form,
-numbers, city and courtesies; behind PayPal, Klarna and the like it is the shop, if the text names it. Within a payee, a
-recurring payment is a chain of transactions every 1, 2, 3, 6 or 12 months:
+numbers, city and courtesies; behind PayPal, Klarna and the like it is the shop, if the text names it. A short name belongs to
+a longer one only if no other payee begins with it: "Hans" is not "Hans Meier" if there is a "Hans Schulz" too. Within a payee,
+a recurring payment is a chain of transactions every 1, 2, 3, 6 or 12 months:
 
 | Kind | Needs |
 | --- | --- |

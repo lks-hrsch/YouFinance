@@ -168,7 +168,7 @@ fn own_sides(accounts: &[Row<Account>], transactions: &[Transaction]) -> HashMap
 }
 
 /// The entry of a set that has no other.
-fn only(found: HashSet<String>) -> Option<String> {
+fn only<T>(found: HashSet<T>) -> Option<T> {
     if found.len() == 1 {
         found.into_iter().next()
     } else {
@@ -315,7 +315,8 @@ pub struct Payees {
 }
 
 /// Two bookings have the same payee if they share the IBAN or the name, or if one name only adds something at the end,
-/// such as a city. A payment service is not the payee if the text names the shop.
+/// such as a city. If several payees begin with the short name, it could be any of them: "Hans" is neither "Hans Meier"
+/// nor "Hans Schulz". A payment service is not the payee if the text names the shop.
 pub fn payees(bookings: &[Booking]) -> Payees {
     let mut groups = Groups::default();
     let mut names = Vec::with_capacity(bookings.len());
@@ -332,10 +333,20 @@ pub fn payees(bookings: &[Booking]) -> Payees {
         keys.push(words.or(number).unwrap_or_else(|| groups.add()));
         names.push(name);
     }
+    let mut longer: BTreeMap<&[String], Vec<usize>> = BTreeMap::new();
     for (key, group) in &known {
         let shorter = (1..key.len()).map(|length| &key[..length]).filter(|start| start.concat().len() >= 3);
-        if let Some(start) = shorter.filter_map(|start| known.get(start)).next() {
-            groups.join(*group, *start);
+        for start in shorter.filter(|start| known.contains_key(*start)) {
+            longer.entry(start).or_default().push(*group);
+        }
+    }
+    // the longest first, so that names which only add more and more are one payee by then
+    let mut short: Vec<_> = longer.into_iter().collect();
+    short.sort_by_key(|(start, _)| std::cmp::Reverse(start.len()));
+    for (start, longer) in short {
+        let longer: HashSet<usize> = longer.into_iter().map(|group| groups.find(group)).collect();
+        if let Some(only) = only(longer) {
+            groups.join(only, known[start]);
         }
     }
     Payees { group: keys.into_iter().map(|key| groups.find(key)).collect(), name: names }
@@ -820,6 +831,30 @@ mod tests {
         let hidden = ask(&mut connection, json!({ "include_transfers": true })).to_string();
         assert!(!hidden.contains(OTHER) && !hidden.contains("0000 0000") && hidden.contains("IBAN …0001"), "{hidden}");
         assert!(ask(&mut connection, json!({ "show_ibans": true })).to_string().contains(OTHER));
+    }
+
+    /// Names, some with an IBAN, and which of them are the same payee.
+    #[rstest]
+    #[case::city(&[("Frischmarkt", ""), ("Frischmarkt Musterstadt", "")], &[0, 0])]
+    #[case::different_people(&[("Hans", ""), ("Hans Meier", ""), ("Hans Schulz", "")], &[0, 1, 2])]
+    #[case::in_any_order(&[("Hans Schulz", ""), ("Hans", ""), ("Hans Meier", "")], &[0, 1, 2])]
+    #[case::one_person(&[("Hans", ""), ("Hans Meier", ""), ("Erika Schulz", "")], &[0, 0, 2])]
+    // the longer ones do not contradict each other
+    #[case::more_and_more(&[("Hans", ""), ("Hans Meier", ""), ("Hans Meier Musterstadt", "")], &[0, 0, 0])]
+    #[case::same_iban(&[("Hans", ""), ("Hans Meier", OTHER), ("Hans M.", OTHER)], &[0, 0, 0])]
+    #[case::only_the_middle_one(
+        &[("Hans", ""), ("Hans Meier", ""), ("Hans Meier Musterstadt", ""), ("Hans Schulz", "")],
+        &[0, 1, 1, 3]
+    )]
+    #[case::too_short(&[("Al", ""), ("Al Meier", "")], &[0, 1])]
+    fn a_short_name_joins_the_only_longer_one(#[case] names: &[(&str, &str)], #[case] expected: &[usize]) {
+        let booking = |(name, iban): &(&str, &str)| {
+            let (counterparty, iban) = side(name, iban);
+            Booking { counterparty, iban, ..Default::default() }
+        };
+        let group = payees(&names.iter().map(booking).collect::<Vec<_>>()).group;
+        let first = |one: &usize| group.iter().position(|other| other == one).unwrap();
+        assert_eq!(group.iter().map(first).collect::<Vec<_>>(), expected);
     }
 
     #[test]
