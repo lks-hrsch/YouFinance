@@ -1388,7 +1388,10 @@ export interface TransactionsInput {
 	include_transfers: boolean;
 	/** Only the transactions that belong to this item of the budget, by name or id */
 	budget_item?: NameOrId;
-	/** Add up per month, counterparty or budget item */
+	/**
+	 * Add up per month, counterparty or budget item. At most 100 groups are shown: the newest months, or the largest of
+	 * the others. more_groups says how many are missing
+	 */
 	group_by?: TransactionGroupBy;
 	/** Newest transactions to list, default 50, at most 1000; with group_by the default is 0. The sums always cover all */
 	limit?: number;
@@ -1418,7 +1421,7 @@ export interface TransactionsView {
 	/** Transfers between my own accounts that match and are neither listed nor in the total */
 	own_transfers_left_out?: BookingTotals;
 	groups: TransactionGroup[];
-	/** Groups beyond the 100 largest */
+	/** Groups that are not shown: all but the newest 100 months, or all but the 100 largest groups of another kind */
 	more_groups: number;
 	/** Newest first */
 	transactions: TransactionEntry[];

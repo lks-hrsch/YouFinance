@@ -387,7 +387,7 @@ pub struct TransactionsView {
     /// Transfers between my own accounts that match and are neither listed nor in the total
     pub own_transfers_left_out: Option<BookingTotals>,
     pub groups: Vec<TransactionGroup>,
-    /// Groups beyond the 100 largest
+    /// Groups that are not shown: all but the newest 100 months, or all but the 100 largest groups of another kind
     pub more_groups: i32,
     /// Newest first
     pub transactions: Vec<TransactionEntry>,

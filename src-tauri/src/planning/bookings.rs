@@ -29,7 +29,7 @@ use crate::schema::*;
 const TRANSFER_DAYS: i64 = 3;
 const DEFAULT_LIMIT: i32 = 50;
 const MAX_LIMIT: i32 = 1000;
-/// Groups beyond the largest ones are only counted
+/// Of months the newest ones, otherwise the largest. The others are only counted
 const MAX_GROUPS: usize = 100;
 
 /// A transaction as its account sees it.
@@ -430,8 +430,16 @@ pub fn transactions(plan: &Plan, input: TransactionsInput) -> Result<Transaction
     if input.from.zip(input.to).is_some_and(|(from, to)| to < from) {
         return Err("to is before from".to_string());
     }
+    for (name, amount) in [("min_amount", input.min_amount), ("max_amount", input.max_amount)] {
+        if amount.is_some_and(|amount| amount < Money::ZERO) {
+            return Err(format!("{name} is without a sign. Use direction to get only what was paid or received"));
+        }
+    }
+    if input.min_amount.zip(input.max_amount).is_some_and(|(min, max)| max < min) {
+        return Err("max_amount is below min_amount".to_string());
+    }
     let shared = |booking: &Booking| plan.account(booking.account_id).is_some_and(|account| account.shared);
-    let search = input.search.as_deref().map(Search::new);
+    let search = input.search.as_deref().filter(|text| !text.trim().is_empty()).map(Search::new).transpose()?;
     let matches = |booking: &&Booking| {
         let size = Money(booking.amount.0.abs());
         // a joint account is not mine, so it only counts if it is asked for
@@ -456,14 +464,17 @@ pub fn transactions(plan: &Plan, input: TransactionsInput) -> Result<Transaction
     let limit = input.limit.unwrap_or(if input.group_by.is_some() { 0 } else { DEFAULT_LIMIT }).clamp(0, MAX_LIMIT);
     let listed = found.iter().rev().take(limit as usize).map(|booking| entry(plan, booking, input.show_ibans));
     let mut groups = input.group_by.map(|by| groups(plan, &found, by)).unwrap_or_default();
-    let more_groups = groups.len().saturating_sub(MAX_GROUPS) as i32;
+    let more_groups = groups.len().saturating_sub(MAX_GROUPS);
+    if input.group_by == Some(TransactionGroupBy::Month) {
+        groups.drain(..more_groups);
+    }
     groups.truncate(MAX_GROUPS);
     Ok(TransactionsView {
         total: totals(&found),
         other_currencies: other_currencies(&found),
         own_transfers_left_out: (!transfers.is_empty()).then(|| totals(&transfers)),
         groups,
-        more_groups,
+        more_groups: more_groups as i32,
         transactions: listed.collect(),
         known_days: known_days(plan, account_id),
     })
@@ -476,8 +487,12 @@ struct Search {
 }
 
 impl Search {
-    fn new(text: &str) -> Self {
-        Search { text: words(text).join(" "), iban: iban(text) }
+    fn new(text: &str) -> Result<Self> {
+        let words = words(text).join(" ");
+        if words.is_empty() {
+            return Err(format!("search needs at least one letter or digit, '{}' has none", text.trim()));
+        }
+        Ok(Search { text: words, iban: iban(text) })
     }
 
     /// Also parts of words, but words that belong together have to stand together.
@@ -801,6 +816,7 @@ mod tests {
     #[case::account(json!({ "account": "Joint" }), 1)]
     #[case::account_id(json!({ "account": 2, "include_transfers": true }), 1)]
     #[case::nothing(json!({ "search": "Zoo" }), 0)]
+    #[case::empty_search(json!({ "search": " " }), 5)]
     fn filters(#[case] input: Value, #[case] count: i32) {
         assert_eq!(ask(&mut spending(), input)["total"]["count"], count);
     }
@@ -823,6 +839,19 @@ mod tests {
         let payees = ask(&mut connection, json!({ "group_by": "counterparty", "direction": "out" }));
         assert_eq!(payees["groups"][0]["total"]["money_out"], 60.0);
         assert_eq!(payees["groups"][0]["label"], "Frischmarkt");
+    }
+
+    #[test]
+    fn the_newest_months_are_shown() {
+        let mut connection = database();
+        let rows: Vec<Value> = (0..108)
+            .map(|month| json!({ "date": format!("{}-{:02}-10", 2018 + month / 12, month % 12 + 1), "amount": -20 }))
+            .collect();
+        run(&mut connection, "import_transactions", json!({ "account": "Main", "transactions": rows })).unwrap();
+        let months = ask(&mut connection, json!({ "group_by": "month" }));
+        let groups = months["groups"].as_array().unwrap();
+        assert_eq!((groups.len(), &months["more_groups"]), (100, &json!(8)));
+        assert_eq!((&groups[0]["label"], &groups[99]["label"]), (&json!("2018-09"), &json!("2026-12")));
     }
 
     #[test]
@@ -855,6 +884,17 @@ mod tests {
         let group = payees(&names.iter().map(booking).collect::<Vec<_>>()).group;
         let first = |one: &usize| group.iter().position(|other| other == one).unwrap();
         assert_eq!(group.iter().map(first).collect::<Vec<_>>(), expected);
+    }
+
+    #[rstest]
+    #[case::stars(json!({ "search": "***" }), "letter or digit")]
+    #[case::euro(json!({ "search": "€" }), "letter or digit")]
+    #[case::negative_min(json!({ "min_amount": -100, "max_amount": -50 }), "min_amount")]
+    #[case::negative_max(json!({ "max_amount": -50 }), "max_amount")]
+    #[case::nothing_between(json!({ "min_amount": 500, "max_amount": 100 }), "below min_amount")]
+    fn what_cannot_be_meant_is_an_error(#[case] input: Value, #[case] problem: &str) {
+        let error = run(&mut spending(), "transactions", input).unwrap_err();
+        assert!(error.contains(problem), "{error}");
     }
 
     #[test]

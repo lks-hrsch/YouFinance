@@ -305,7 +305,8 @@ pub struct TransactionsInput {
     pub include_transfers: bool,
     /// Only the transactions that belong to this item of the budget, by name or id
     pub budget_item: Option<NameOrId>,
-    /// Add up per month, counterparty or budget item
+    /// Add up per month, counterparty or budget item. At most 100 groups are shown: the newest months, or the largest of
+    /// the others. more_groups says how many are missing
     pub group_by: Option<TransactionGroupBy>,
     /// Newest transactions to list, default 50, at most 1000; with group_by the default is 0. The sums always cover all
     pub limit: Option<i32>,
