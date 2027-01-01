@@ -3,6 +3,11 @@ import Link from "next/link";
 import Status from "@/components/shared/status";
 import type { Hint } from "@/models/typeshare_definitions";
 
+/** Hints only name the page. Those about transactions are about payments that come back. */
+const TABS: Record<string, string> = {
+  transactions: "transactions#recurring",
+};
+
 /** What needs attention, each with the page that shows more. */
 export default function Hints({ hints }: { hints: Hint[] }) {
   if (hints.length === 0) {
@@ -17,7 +22,7 @@ export default function Hints({ hints }: { hints: Hint[] }) {
         <li className="py-0.5" key={hint.text}>
           <Link
             className="group flex items-start justify-between gap-3 rounded-sm py-0.5 outline-none focus-visible:ring-2 focus-visible:ring-ring"
-            href={`/${hint.page}`}
+            href={`/${TABS[hint.page] ?? hint.page}`}
           >
             <Status state={hint.warning ? "warning" : "info"}>
               {hint.text}

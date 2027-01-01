@@ -10,8 +10,10 @@ import FirstSteps from "@/components/overview/first-steps";
 import Hints from "@/components/overview/hints";
 import IncomeSplit from "@/components/overview/income-split";
 import KeyFigures from "@/components/overview/key-figures";
+import UntilPayday from "@/components/overview/until-payday";
 import Amount from "@/components/shared/amount";
 import BarList from "@/components/shared/bar-list";
+import DueDate from "@/components/shared/due-date";
 import PageHeader from "@/components/shared/page-header";
 import Panel from "@/components/shared/panel";
 import { Empty, Loaded } from "@/components/shared/states";
@@ -44,6 +46,7 @@ function Overview({ overview }: { overview: OverviewView }) {
       <div className="grid gap-4">
         <KeyFigures overview={overview} />
         <Hints hints={overview.hints} />
+        <PaydayPanel />
         <div className="grid gap-4 lg:grid-cols-2">
           <Panel
             actions={<More href="/budget">Budget</More>}
@@ -116,6 +119,25 @@ function Overview({ overview }: { overview: OverviewView }) {
   );
 }
 
+/** Only there if there are transactions; without them nothing is known about the next weeks. */
+function PaydayPanel() {
+  const known = useTool("transactions", { limit: 0 });
+  const payday = useTool("until_payday", {});
+  if (!known.data || known.data.known_days.length === 0) {
+    return null;
+  }
+  const income = payday.data?.income;
+  return (
+    <Panel
+      actions={<More href="/transactions#recurring">Recurring payments</More>}
+      description={income && `When ${income} pays`}
+      title="Until payday"
+    >
+      <Loaded state={payday}>{(data) => <UntilPayday view={data} />}</Loaded>
+    </Panel>
+  );
+}
+
 function More({ children, href }: { children: ReactNode; href: string }) {
   return (
     <Link
@@ -132,18 +154,27 @@ const SHOWN_BILLS = 12;
 
 function UpcomingBills({ payments }: { payments: UpcomingPayment[] }) {
   if (payments.length === 0) {
-    return <Empty>Nothing due. Bills need a due date to show up here.</Empty>;
+    return (
+      <Empty>
+        Nothing due. Bills show up here once their due date is known, from the
+        transactions or because you entered it.
+      </Empty>
+    );
   }
   return (
     <>
       <ul className="space-y-1 text-[13px]">
         {payments.slice(0, SHOWN_BILLS).map((payment) => (
           <li
-            className="grid grid-cols-[3.25rem_minmax(0,1fr)_auto] gap-2"
+            className="grid grid-cols-[4.25rem_minmax(0,1fr)_auto] gap-2"
             key={`${payment.id} ${payment.date}`}
           >
             <span className="text-muted-foreground tabular-nums">
-              {date(payment.date, Number(payment.date.slice(0, 4)))}
+              <DueDate
+                day={payment.date}
+                fromTransactions={payment.due_from_transactions}
+                withoutYear={Number(payment.date.slice(0, 4))}
+              />
             </span>
             <span className="truncate">{payment.name}</span>
             <Amount className="font-medium" value={payment.amount} />
