@@ -15,6 +15,9 @@ an agent can hand over what it read elsewhere, for example in a PDF.
   overlapping statements do no harm, whatever mix of files and rows they come from.
 - **Another payee is another payment**, also with the same day and amount. In doubt, for example if one of the two names no
   payee, nothing is added, and `warnings` names day and amount. Importing both together adds the second one.
+- **Import after connecting, not before.** What a bank connection has stored is recognised by an import. The other way round,
+  a sync compares day, amount and the IBANs of both sides exactly. It recognises an imported row only if the account had its
+  IBAN and the row had `counterparty_iban`, and adds all others a second time.
 - It works completely or changes nothing. What looks odd comes back in `warnings`.
 - `own_transfer` on a row says whether it is a transfer between your own accounts, and wins over what is worked out. Importing
   a known row again with another value changes it, unless it is in doubt whether it is the same one.

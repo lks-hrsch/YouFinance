@@ -231,7 +231,9 @@ fn is_number_of(number: &str, iban: &str) -> bool {
     !digits.is_empty() && iban.get(4..) == Some(&format!("{bank}{digits:0>10}"))
 }
 
-/// Stored the way GoCardless does it, so that a later connection to the bank recognises them: whoever pays is the debtor.
+/// Stored the way GoCardless does it: whoever pays is the debtor. A sync only knows a transaction again by day, amount and
+/// both IBANs. So a later connection to the bank recognises a row if the account had its IBAN and the row has the one of the
+/// counterparty, and adds any other a second time.
 fn from_rows(rows: Vec<NewBooking>, target: &Target) -> Result<Vec<New>> {
     let filled = |text: Option<String>| text.map(|text| text.trim().to_string()).filter(|text| !text.is_empty());
     let cents = |amount: Money, index: usize| {
