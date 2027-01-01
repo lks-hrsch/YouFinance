@@ -15,6 +15,7 @@ use crate::{
         apierror::ApiError,
         providers::BankingProviders,
         trait_banking_api::BankingApi,
+        utils::normalize_iban,
     },
     database::DatabaseState,
     model::*,
@@ -406,6 +407,8 @@ pub fn delete_bank_account_internal(
         .execute(connection)
         .map_err(|e| format!("Error deleting transactions for account: {}", e))?;
 
+    forget_external_ids(connection, bank_account_id).map_err(|e| format!("Error deleting transaction providers: {}", e))?;
+
     // Delete bank_account_provider links
     diesel::delete(bap_dsl::bank_account_providers.filter(bap_dsl::bank_account_id.eq(bank_account_id)))
         .execute(connection)
@@ -451,5 +454,50 @@ pub async fn open_account_directory(
         .open_path(account_path.to_string_lossy().to_string(), None::<String>)
         .map_err(|e| format!("Failed to open directory: {}", e))?;
 
+    Ok(())
+}
+
+/// Payments of other accounts can carry ids that this account delivered. Without it they mean
+/// nothing, and would hide the payment if the account comes back with new ids.
+fn forget_external_ids(
+    connection: &mut diesel::sqlite::SqliteConnection,
+    bank_account_id: i32,
+) -> diesel::QueryResult<()> {
+    use crate::schema::{
+        bank_account_providers::dsl as bap_dsl,
+        bank_accounts::dsl as bank_accounts_dsl,
+        transaction_providers::dsl as tp_dsl,
+        transactions::dsl as transactions_dsl,
+    };
+
+    let ibans: Vec<(i32, Option<String>)> =
+        bank_accounts_dsl::bank_accounts.select((bank_accounts_dsl::id, bank_accounts_dsl::iban)).load(connection)?;
+    let iban_of = |wanted: i32| ibans.iter().find(|(id, _)| *id == wanted).and_then(|(_, iban)| normalize_iban(iban.as_deref()));
+    let own_iban = iban_of(bank_account_id);
+    let same_iban: Vec<i32> =
+        ibans.iter().map(|(id, _)| *id).filter(|id| own_iban.is_some() && iban_of(*id) == own_iban).collect();
+    let provider_ids: Vec<i32> = bap_dsl::bank_account_providers
+        .filter(bap_dsl::bank_account_id.eq(bank_account_id))
+        .select(bap_dsl::provider_id)
+        .load(connection)?;
+
+    for provider_id in provider_ids {
+        let other_accounts: i64 = bap_dsl::bank_account_providers
+            .filter(bap_dsl::provider_id.eq(provider_id))
+            .filter(bap_dsl::bank_account_id.ne(bank_account_id))
+            .count()
+            .get_result(connection)?;
+        let mut links = diesel::delete(tp_dsl::transaction_providers)
+            .filter(tp_dsl::provider_id.eq(provider_id))
+            .filter(tp_dsl::external_id.is_not_null())
+            .into_boxed();
+        if other_accounts > 0 {
+            let payments = transactions_dsl::transactions
+                .filter(transactions_dsl::bank_account_id.eq_any(&same_iban))
+                .select(transactions_dsl::id);
+            links = links.filter(tp_dsl::transaction_id.eq_any(payments));
+        }
+        links.execute(connection)?;
+    }
     Ok(())
 }

@@ -7,6 +7,7 @@ import { useEffect, useState } from "react";
 import BankAccountDataProviderAddModal from "@/components/BankAccountDataProvider/add-modal";
 import BankAccountDataProviderList from "@/components/BankAccountDataProvider/list";
 import BankAccountDataProviderSelect from "@/components/BankAccountDataProvider/select";
+import ConnectRentabloBank from "@/components/BankAccounts/connect-rentablo-bank";
 import BankAccountsList from "@/components/BankAccounts/list";
 import BankAccountsSelect from "@/components/BankAccounts/select";
 import { Button } from "@/components/ui/button";
@@ -17,6 +18,7 @@ import type { BankConnectionInfo } from "@/models/typeshare_definitions";
 
 export default function SettingsPage() {
   const [isModalOpen, setModalOpen] = useState(false);
+  const [providersVersion, setProvidersVersion] = useState<number>(0);
   const [providerName, setProviderName] = useState<string>("");
   const [institutionID, setInstitutionID] = useState<string>("");
   const [requisitionID, setRequisitionID] = useState<string>("");
@@ -131,11 +133,12 @@ export default function SettingsPage() {
         </TabsList>
 
         <TabsContent className="space-y-4" value="providers">
-          <BankAccountDataProviderList />
+          <BankAccountDataProviderList key={providersVersion} />
           <Button onClick={openModal}>Add New Provider</Button>
           <BankAccountDataProviderAddModal
             closeModal={closeModal}
             isOpen={isModalOpen}
+            onAdded={() => setProvidersVersion((prev) => prev + 1)}
           />
         </TabsContent>
 
@@ -200,6 +203,8 @@ export default function SettingsPage() {
                     Add Local Account
                   </Button>
                 </>
+              ) : providerName === "Rentablo" ? (
+                <ConnectRentabloBank />
               ) : (
                 <>
                   <div className="space-y-2">

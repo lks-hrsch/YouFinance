@@ -15,6 +15,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import type { Provider } from "@/models/typeshare_definitions";
+import RentabloLoginForm from "./rentablo-login-form";
 
 interface EditDialogProps {
   onClose: () => void;
@@ -78,6 +79,28 @@ const ProviderEditDialog: React.FC<EditDialogProps> = ({
 
   const isOpen = provider !== null;
   const isGoCardless = provider?.name === "GoCardless";
+
+  if (provider?.name === "Rentablo") {
+    return (
+      <Dialog onOpenChange={onClose} open>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Sign in to Rentablo again</DialogTitle>
+            <DialogDescription>
+              Needed when the sign-in has expired or your password changed.
+            </DialogDescription>
+          </DialogHeader>
+          <RentabloLoginForm
+            initialEnvironment={JSON.parse(provider.config_json).environment}
+            onSignedIn={() => {
+              onSaved();
+              onClose();
+            }}
+          />
+        </DialogContent>
+      </Dialog>
+    );
+  }
 
   return (
     <Dialog onOpenChange={() => !isSaving && onClose()} open={isOpen}>

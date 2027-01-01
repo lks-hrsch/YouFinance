@@ -210,6 +210,7 @@ pub struct TransactionProvider {
     pub provider_id: i32,
     pub created_at: String,
     pub deleted_at: Option<String>,
+    pub external_id: Option<String>,
 }
 
 #[typeshare]
@@ -219,6 +220,39 @@ pub struct TransactionProvider {
 pub struct NewTransactionProvider {
     pub transaction_id: i32,
     pub provider_id: i32,
+    /// The provider's own id of the transaction, if it has a stable one.
+    pub external_id: Option<String>,
+}
+
+/// What the user has to know after a sync.
+#[typeshare]
+#[derive(Serialize, Default, Debug)]
+pub struct BankAccountSyncReport {
+    /// `bank_connection_id`s that deliver new data only after the user confirms the access again.
+    pub needs_confirmation: Vec<String>,
+    /// Empty if everything was synced.
+    pub messages: Vec<String>,
+}
+
+#[typeshare]
+#[derive(Serialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum BankConnectionStatus {
+    Importing,
+    Finished,
+    Cancelled,
+    Failed,
+}
+
+/// Payload of the `rentablo-connection` event after the user returns from the web form.
+#[typeshare]
+#[derive(Serialize, Clone, Debug)]
+pub struct BankConnectionEvent {
+    pub status: BankConnectionStatus,
+    /// An existing connection was confirmed again, no new one was added.
+    pub is_update: bool,
+    pub bank_connection_ids: Vec<String>,
+    pub message: Option<String>,
 }
 
 #[typeshare]

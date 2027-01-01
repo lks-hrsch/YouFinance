@@ -7,17 +7,19 @@ import { Button } from "@/components/ui/button";
 
 export default function BankAccountDataProviderPage() {
   const [isModalOpen, setModalOpen] = useState(false);
+  const [providersVersion, setProvidersVersion] = useState<number>(0);
 
   const openModal = () => setModalOpen(true);
   const closeModal = () => setModalOpen(false);
 
   return (
     <div className="space-y-4">
-      <BankAccountDataProviderList />
+      <BankAccountDataProviderList key={providersVersion} />
       <Button onClick={openModal}>Add New Provider</Button>
       <BankAccountDataProviderAddModal
         closeModal={closeModal}
         isOpen={isModalOpen}
+        onAdded={() => setProvidersVersion((prev) => prev + 1)}
       />
     </div>
   );

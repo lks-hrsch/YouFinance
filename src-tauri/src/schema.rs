@@ -56,6 +56,7 @@ diesel::table! {
         provider_id -> Integer,
         created_at -> Text,
         deleted_at -> Nullable<Text>,
+        external_id -> Nullable<Text>,
     }
 }
 

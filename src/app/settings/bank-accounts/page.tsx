@@ -5,6 +5,7 @@ import { open } from "@tauri-apps/plugin-shell";
 import { Plus } from "lucide-react";
 import { useEffect, useState } from "react";
 import BankAccountDataProviderSelect from "@/components/BankAccountDataProvider/select";
+import ConnectRentabloBank from "@/components/BankAccounts/connect-rentablo-bank";
 import BankAccountsList from "@/components/BankAccounts/list";
 import BankAccountsSelect from "@/components/BankAccounts/select";
 import { Button } from "@/components/ui/button";
@@ -184,6 +185,8 @@ export default function BankAccountsPage() {
                 Add Local Account
               </Button>
             </>
+          ) : providerName === "Rentablo" ? (
+            <ConnectRentabloBank />
           ) : (
             <>
               <div className="space-y-2">
