@@ -156,6 +156,8 @@ export enum MatchedBy {
 	Payee = "payee",
 	/** Its name is in the counterparty or the text, or a saving goes to the account of its pot */
 	Name = "name",
+	/** One word of its name is there, and amount and rhythm fit too */
+	Word = "word",
 	/** Same amount and rhythm, and nothing else fits */
 	Amount = "amount",
 }

@@ -5,7 +5,8 @@
 //!
 //! 1. its `payee`, which somebody set,
 //! 2. its name in the counterparty or the text, or for a saving the account of its pot,
-//! 3. the exact amount in the same rhythm, if only one payment and only one item fit.
+//! 3. one word of its name, such as "internet", if amount and rhythm fit as well,
+//! 4. the exact amount in the same rhythm, if only one payment and only one item fit.
 //!
 //! What is ambiguous stays open and is listed with its candidates. A rhythm can only be seen after some bookings, but the
 //! plan knows it: so for a bill every 6 or 12 months, or one with a `payee`, a single booking is enough.
@@ -58,6 +59,8 @@ struct Match {
     items: Vec<i32>,
     by: MatchedBy,
     stream: Option<usize>,
+    /// Payments that ended before somebody else took over, such as the energy supplier before this one
+    stream_before: Option<usize>,
     /// Positions in the list of bookings, oldest first
     bookings: Vec<usize>,
     /// The bookings follow the rhythm of the item, so they say when it is due
@@ -81,7 +84,8 @@ impl Found {
 
     /// Item and evidence of a stream.
     pub fn item_of_stream(&self, stream: usize) -> Option<(i32, MatchedBy)> {
-        let found = self.matches.iter().find(|found| found.stream == Some(stream))?;
+        let found =
+            self.matches.iter().find(|found| [found.stream, found.stream_before].contains(&Some(stream)))?;
         Some((*found.items.last()?, found.by))
     }
 
@@ -347,16 +351,19 @@ impl<'a> Seeker<'a> {
         !self.name.is_empty() && contains_words(searchable, self.name.iter())
     }
 
-    /// A word of the name that is part of a word of the text, or the other way round.
-    fn related_word(&self, searchable: &str) -> Option<String> {
+    /// The longest word that the name and the text share. It can be a part of a longer word in one of the two.
+    fn shared_word<'b>(&'b self, searchable: &'b str) -> Option<&'b str> {
         let long = |word: &&str| word.len() >= 5;
-        let of_text: Vec<&str> = searchable.split(' ').filter(long).collect();
         let of_name = self.name.iter().map(String::as_str).filter(|word| word.len() >= 4);
-        let mut related = of_name.filter(|name| {
-            searchable.contains(&format!(" {name} "))
-                || of_text.iter().any(|word| (long(name) && word.contains(name)) || name.contains(word))
+        let shared = of_name.flat_map(|name| {
+            let words = searchable.split(' ').filter(move |word| !word.is_empty());
+            words.filter_map(move |word| match () {
+                _ if word == name || (long(&name) && word.contains(name)) => Some(name),
+                _ if long(&word) && name.contains(word) => Some(word),
+                _ => None,
+            })
         });
-        related.next().map(str::to_string)
+        shared.max_by_key(|word| word.len())
     }
 }
 
@@ -383,7 +390,9 @@ pub fn find(plan: &Plan) -> Found {
     search.known_until = plan.bookings.iter().map(|booking| (booking.account_id, booking.day)).collect();
     search.by_payee();
     search.by_name();
+    search.by_word();
     search.by_amount();
+    search.by_successor();
     search.found()
 }
 
@@ -474,7 +483,8 @@ impl SearchState<'_> {
                     let booking = &self.plan.bookings[position];
                     (seeker.amount(Money(booking.amount.0.abs()), booking.day).0, position)
                 })
-                .filter(|(fit, position)| *fit >= 2 && seeker.is_named(&self.plan.bookings[*position].searchable()))
+                // the whole name is there, so the price may have changed a lot
+                .filter(|(fit, position)| *fit >= 1 && seeker.is_named(&self.plan.bookings[*position].searchable()))
                 .collect();
             let best = fitting.iter().map(|(fit, _)| *fit).max().unwrap_or_default();
             fitting.retain(|(fit, _)| *fit == best);
@@ -482,6 +492,60 @@ impl SearchState<'_> {
                 self.single(index, one, MatchedBy::Name);
             }
         }
+    }
+
+    /// Items are often called "Internet" or "Dog insurance", and the bank names the company and somewhere one of the words.
+    fn by_word(&mut self) {
+        let searches = |seeker: &Seeker| seeker.rules.is_empty() && seeker.in_force && seeker.is_bill();
+        let pairs = self.pairs(|seeker, stream, last| {
+            let fit = seeker.amount_of(stream).0;
+            let text = Some(last.searchable()).filter(|_| searches(seeker) && !stream.has_ended() && fit >= 2)?;
+            let clear = !self.is_name_of_another(seeker, &text, stream.last_amount, stream.last);
+            (clear && seeker.shared_word(&text).is_some()).then_some(fit)
+        });
+        self.assign(pairs, MatchedBy::Word);
+
+        // For a bill that was booked once there is no rhythm to compare. So the amount has to be the same, or the word has
+        // to stand for this payee only, unlike "insurance".
+        let texts = LazyCell::new(|| self.plan.bookings.iter().map(Booking::searchable).collect::<Vec<_>>());
+        let payee = |booking: &Booking| payee_words(booking.counterparty.as_deref().unwrap_or_default());
+        let is_of_one_payee = |word: &str, of: &Booking| {
+            let (incoming, own) = (of.amount > Money::ZERO, payee(of));
+            let mut with_word = self.plan.bookings.iter().zip(texts.iter()).filter(|(_, text)| text.contains(word));
+            !own.is_empty()
+                && with_word.all(|(booking, _)| (booking.amount > Money::ZERO) != incoming || payee(booking) == own)
+        };
+        let mut pairs = Vec::new();
+        for (index, seeker) in self.seekers.iter().enumerate() {
+            if seeker.current.interval_months < 6 || !searches(seeker) || self.matched.contains_key(&index) {
+                continue;
+            }
+            let bookings: Vec<usize> = self.free_bookings(seeker).collect();
+            for position in self.in_last_interval(seeker, &bookings) {
+                let booking = &self.plan.bookings[position];
+                let amount = Money(booking.amount.0.abs());
+                let fit = seeker.amount(amount, booking.day).0;
+                let text = Some(&texts[position]).filter(|_| fit >= 2);
+                let Some((text, word)) = text.and_then(|text| Some((text, seeker.shared_word(text)?))) else { continue };
+                let says_enough = fit == 3 || is_of_one_payee(word, booking);
+                if says_enough && !self.is_name_of_another(seeker, text, amount, booking.day) {
+                    pairs.push((index, position, fit));
+                }
+            }
+        }
+        for (index, position) in best_pairs(pairs) {
+            self.single(index, position, MatchedBy::Word);
+        }
+    }
+
+    /// "Liability" in the text is the whole name of one item, so it is no sign for "Dog liability".
+    fn is_name_of_another(&self, seeker: &Seeker, text: &str, amount: Money, day: Day) -> bool {
+        let others = self.seekers.iter().enumerate().filter(|(index, other)| {
+            let searches = other.rules.is_empty() && other.in_force && other.is_bill();
+            other.current.id != seeker.current.id && searches && !self.matched.contains_key(index)
+        });
+        !seeker.is_named(text)
+            && others.into_iter().any(|(_, other)| other.is_named(text) && other.amount(amount, day).0 >= 1)
     }
 
     /// The weakest evidence: only if nothing else fits either of the two.
@@ -495,6 +559,40 @@ impl SearchState<'_> {
         };
         let single: Vec<_> = pairs.iter().filter(single).copied().collect();
         self.assign(single, MatchedBy::Amount);
+    }
+
+    /// A bill goes on with somebody else, for example after a change of the energy supplier. The first bookings of the new
+    /// one show no rhythm yet, but the plan knows it.
+    fn by_successor(&mut self) {
+        let ended = |found: &Match| found.stream.filter(|stream| self.streams[*stream].has_ended());
+        let ended: Vec<(usize, usize)> =
+            self.matched.iter().filter_map(|(index, found)| Some((*index, ended(found)?))).collect();
+        for (index, stream) in ended {
+            let seeker = &self.seekers[index];
+            let before = &self.streams[stream];
+            let named = |booking: &Booking, text: &str| match seeker.rules.is_empty() {
+                // from the same payee it is rather a final bill
+                true => seeker.is_named(text) && booking.counterparty.as_deref().map(payee_words) != Some(payee_words(&before.payee)),
+                false => seeker.follows_rules(booking, text),
+            };
+            let least = if seeker.rules.is_empty() { 2 } else { 1 };
+            let later = self.free_bookings(seeker).filter(|position| {
+                let booking = &self.plan.bookings[*position];
+                booking.day > before.last
+                    && seeker.is_bill()
+                    && seeker.amount(Money(booking.amount.0.abs()), booking.day).0 >= least
+                    && named(booking, &booking.searchable())
+            });
+            let mut later: Vec<usize> = later.collect();
+            let Some(newest) = later.last().map(|position| &self.plan.bookings[*position]) else { continue };
+            later.retain(|position| self.plan.bookings[*position].counterparty == newest.counterparty);
+            let (day, debit) = (newest.day, seeker.amount(Money(newest.amount.0.abs()), newest.day).1);
+            if let Some(found) = self.matched.get_mut(&index) {
+                found.bookings.extend(later);
+                (found.stream, found.stream_before) = (None, Some(stream));
+                (found.due_date, found.debit) = (Some(day), debit);
+            }
+        }
     }
 
     /// Items and streams without each other that have the same direction and rhythm, and how well they fit.
@@ -516,15 +614,8 @@ impl SearchState<'_> {
         pairs
     }
 
-    /// Two belong together if each is the only best one for the other.
-    fn assign(&mut self, mut pairs: Vec<(usize, usize, i32)>, by: MatchedBy) {
-        loop {
-            let only_best = |pair: &(usize, usize, i32)| {
-                let others = pairs.iter().filter(|other| (other.0 == pair.0) != (other.1 == pair.1));
-                others.into_iter().all(|other| other.2 < pair.2)
-            };
-            let Some((index, position, _)) = pairs.iter().copied().find(only_best) else { return };
-            pairs.retain(|other| other.0 != index && other.1 != position);
+    fn assign(&mut self, pairs: Vec<(usize, usize, i32)>, by: MatchedBy) {
+        for (index, position) in best_pairs(pairs) {
             let stream = &self.streams[position];
             let found = Match {
                 stream: Some(position),
@@ -663,7 +754,8 @@ impl SearchState<'_> {
         if !fits || fit < 2 || booking.day > self.plan.today {
             return None;
         }
-        let word = seeker.related_word(&booking.searchable());
+        let text = booking.searchable();
+        let word = seeker.shared_word(&text);
         if fit < 3 && word.is_none() {
             return None;
         }
@@ -689,6 +781,20 @@ impl SearchState<'_> {
     }
 }
 
+/// Two belong together if each is the only best one for the other.
+fn best_pairs(mut pairs: Vec<(usize, usize, i32)>) -> Vec<(usize, usize)> {
+    let mut best = Vec::new();
+    loop {
+        let only_best = |pair: &(usize, usize, i32)| {
+            let others = pairs.iter().filter(|other| (other.0 == pair.0) != (other.1 == pair.1));
+            others.into_iter().all(|other| other.2 < pair.2)
+        };
+        let Some((index, position, _)) = pairs.iter().copied().find(only_best) else { return best };
+        pairs.retain(|other| other.0 != index && other.1 != position);
+        best.push((index, position));
+    }
+}
+
 impl Seeker<'_> {
     /// A match without anything found yet.
     fn matched(&self, by: MatchedBy) -> Match {
@@ -696,6 +802,7 @@ impl Seeker<'_> {
             items: self.versions.iter().map(|version| version.id).collect(),
             by,
             stream: None,
+            stream_before: None,
             bookings: Vec::new(),
             regular: false,
             interval: self.current.interval_months,
@@ -712,7 +819,7 @@ fn possible(seeker: &Seeker, stream: &Stream, last: &Booking) -> Option<(i32, St
     }
     let same_rhythm = seeker.current.interval_months == stream.interval_months;
     let text = last.searchable();
-    let word = seeker.related_word(&text);
+    let word = seeker.shared_word(&text);
     let by_rule = seeker.follows_rules(last, &text);
     let fit = seeker.amount_of(stream).0;
     let (days_apart, _) = expected_amounts(seeker.current)
@@ -1003,6 +1110,7 @@ mod tests {
     #[rstest]
     #[case::name("Liability insurance", None, -62.4, Some("2026-03-02"))]
     #[case::name_and_new_price("Liability insurance", None, -65.1, Some("2026-03-02"))]
+    #[case::name_and_much_higher_price("Liability insurance", None, -95.0, Some("2026-03-02"))]
     #[case::name_and_other_amount("Liability insurance", None, -162.4, None)]
     #[case::payee("Haftpflicht", Some("Nordschutz"), -62.4, Some("2026-03-02"))]
     // the amount alone could be anything, so it is only a candidate
@@ -1025,6 +1133,95 @@ mod tests {
         assert_eq!(line.next_due, due.map(|_| day("2027-03-02")));
         // what is entered stays as it is
         assert_eq!(line.item.due_date, None);
+    }
+
+    /// The bank names the company, and one word is in the text or a part of a word there.
+    #[rstest]
+    #[case::whole_word("Festnetz Internet", 1, -39.9, "Ihr Festnetz Vertrag", Some(MatchedBy::Word))]
+    #[case::part_of_the_text("Dog insurance", 1, -39.9, "Petinsurance 12/26", Some(MatchedBy::Word))]
+    #[case::part_of_the_name("Hundekrankenversicherung", 1, -39.9, "Krankenversicherung", Some(MatchedBy::Word))]
+    #[case::other_amount("Festnetz Internet", 1, -139.9, "Ihr Festnetz Vertrag", None)]
+    #[case::other_rhythm("Festnetz Internet", 2, -39.9, "Ihr Festnetz Vertrag", None)]
+    #[case::short_part("Car tax", 1, -39.9, "Taxi", None)]
+    fn one_word_is_enough_if_the_rest_fits(
+        #[case] name: &str,
+        #[case] interval: i32,
+        #[case] amount: f64,
+        #[case] text: &str,
+        #[case] expected: Option<MatchedBy>,
+    ) {
+        let plan = plan([cost(name, 42.0, interval)], &monthly(&TENTH, amount, "Nordnetz AG", text));
+        assert_eq!(of(&plan, 1).map(|found| found.matched_by), expected);
+    }
+
+    /// The new supplier was booked once, and its bookings show no rhythm yet.
+    #[rstest]
+    #[case::name(None, "STROM Abschlag", Some("2026-12-04"))]
+    #[case::payee(Some("Nordnetz; Seaguard"), "Abschlag", Some("2026-12-04"))]
+    #[case::something_else(None, "Abschlag", None)]
+    fn another_supplier_takes_over(#[case] payee: Option<&str>, #[case] text: &str, #[case] due: Option<&str>) {
+        let months = ["2026-04-10", "2026-05-11", "2026-06-10", "2026-07-10", "2026-08-10"];
+        let mut bookings = monthly(&months, -60.0, "Nordnetz AG", "Strom");
+        bookings.push(("2026-12-04", -55.0, "Seaguard SE", text));
+        let item = BudgetItem { payee: payee.map(str::to_string), ..cost("Strom", 60.0, 1) };
+        let plan = plan([item], &bookings);
+        let found = of(&plan, 1).unwrap();
+        assert_eq!((found.due_date, found.ended), (due.map(day), due.is_none()));
+        // the payments before still belong to the item
+        assert_eq!(plan.found().item_of_stream(0).unwrap().0, 1);
+        if due.is_some() {
+            assert_eq!((found.payee.as_str(), found.transactions.len()), ("Seaguard SE", 6));
+            assert_eq!((found.amount, found.planned_amount), (euros(55.0), Some(euros(60.0))));
+        }
+    }
+
+    /// The same payee again: a new contract if its payee is set, and maybe a final bill if not.
+    #[rstest]
+    #[case::payee(Some("Sportwerk"), Some("2026-12-04"))]
+    #[case::name(None, None)]
+    fn a_contract_starts_again_after_a_break(#[case] payee: Option<&str>, #[case] due: Option<&str>) {
+        let months = ["2026-02-02", "2026-03-02", "2026-04-01", "2026-05-04", "2026-06-01"];
+        let mut bookings = monthly(&months, -25.0, "Sportwerk GmbH", "");
+        bookings.push(("2026-12-04", -28.0, "Sportwerk GmbH", ""));
+        let item = BudgetItem { payee: payee.map(str::to_string), ..cost("Sportwerk", 25.0, 1) };
+        assert_eq!(of(&plan([item], &bookings), 1).unwrap().due_date, due.map(day));
+    }
+
+    /// The text has the whole name of one item and a part of the other one, whose amount fits better.
+    #[test]
+    fn the_name_of_another_item_is_no_evidence() {
+        let bookings = [("2025-11-20", -75.0, "Nordschutz", "Liability"), ("2026-11-25", -62.0, "Nordschutz", "Liability")];
+        let both = plan([cost("Liability", 40.0, 12), cost("Dogliability", 66.0, 12)], &bookings);
+        assert_eq!([1, 2].map(|id| of(&both, id).map(|found| found.payee)), [None, None]);
+        assert_eq!(both.found().open.iter().map(|item| item.candidates.len()).collect::<Vec<_>>(), [1, 1]);
+        let alone = plan([cost("Dogliability", 66.0, 12)], &bookings);
+        assert_eq!(of(&alone, 1).unwrap().matched_by, MatchedBy::Word);
+    }
+
+    #[test]
+    fn a_word_that_two_payments_have_decides_nothing() {
+        let mut bookings = monthly(&TENTH, -12.5, "Nordschutz", "Insurance");
+        bookings.extend(monthly(&TENTH, -13.0, "Seaguard", "Insurance"));
+        let same = plan([cost("Dog insurance", 12.9, 1)], &bookings);
+        assert_eq!(of(&same, 1), None);
+        // the one with the exact amount is better, and then the other is clear as well
+        let two = plan([cost("Dog insurance", 12.5, 1), cost("Cat insurance", 12.9, 1)], &bookings);
+        assert_eq!([1, 2].map(|id| of(&two, id).unwrap().payee), ["Nordschutz", "Seaguard"]);
+    }
+
+    /// Without a rhythm, a word that many have needs the exact amount.
+    #[rstest]
+    #[case::exact_amount("Car insurance", -250.0, Some("2026-03-02"))]
+    #[case::similar_amount("Car insurance", -260.0, None)]
+    #[case::word_of_one_payee("Seaguard Plus", -260.0, Some("2026-03-02"))]
+    fn a_yearly_bill_with_one_word(#[case] name: &str, #[case] amount: f64, #[case] due: Option<&str>) {
+        let bookings = [
+            ("2026-03-02", amount, "Seaguard SE", "Insurance K-17"),
+            ("2026-06-01", -80.0, "Nordschutz", "Insurance"),
+            ("2026-12-10", -5.0, "Bakery", ""),
+        ];
+        let plan = plan([cost(name, 250.0, 12)], &bookings);
+        assert_eq!(of(&plan, 1).and_then(|found| found.due_date), due.map(day));
     }
 
     #[test]

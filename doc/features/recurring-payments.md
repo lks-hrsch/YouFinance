@@ -65,11 +65,17 @@ An item of the budget finds its transactions by the first of these that fits:
    alternatives. Once it is set, nothing else counts.
 2. **The name of the item** in the counterparty or the text, in the same rhythm and with an amount up to 25 % apart. Savings
    also match a transfer to the account of their pot.
-3. **The exact amount in the same rhythm**, if only one payment and only one item fit.
+3. **One word of its name**, such as "internet", or a part of it ("Dog insurance" and "Petinsurance"), if the amount is at
+   most 25 % apart and the rhythm is the same. A yearly bill that was booked once needs the exact amount, or a word that
+   only this payee has.
+4. **The exact amount in the same rhythm**, if only one payment and only one item fit.
 
 The plan knows the interval. So for a bill every 6 or 12 months, or one with a `payee`, a single payment in the last interval is
 enough to know when the next one is due. Costs that depend on behaviour, such as food, collect their transactions through
 `payee`, but get no due date.
+
+If a payment has ended and a new payee has the name of the item or fits its `payee`, the new one takes over with its first
+payment, for example after a change of the energy supplier.
 
 What is ambiguous is not connected. `recurring_payments` lists it with candidates and reasons, so that you or your agent can
 decide and set `payee`.

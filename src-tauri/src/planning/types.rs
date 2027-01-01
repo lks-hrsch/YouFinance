@@ -424,6 +424,8 @@ pub enum MatchedBy {
     Payee,
     /// Its name is in the counterparty or the text, or a saving goes to the account of its pot
     Name,
+    /// One word of its name is there, and amount and rhythm fit too
+    Word,
     /// Same amount and rhythm, and nothing else fits
     Amount,
 }
