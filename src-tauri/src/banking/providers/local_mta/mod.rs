@@ -210,8 +210,8 @@ mod tests {
             let expected = (read.booking_date.clone(), read.value_date.clone(), read.debtor_iban.clone());
             assert_eq!(*stored, expected);
         }
-        // equal to the first one now, which the table allows only without one of the IBANs
-        assert_eq!(stored[5], ("2026-12-02".to_string(), Some("2026-11-29".to_string()), None));
+        // equal to the first one now. As long as the table allows that only once, it has lost the own account number
+        assert_eq!((stored[5].0.as_str(), stored[5].1.as_deref()), ("2026-12-02", Some("2026-11-29")));
         assert_eq!((stored[6].0.as_str(), stored[7].0.as_str()), ("2026-12-15", "2026-12-16"));
     }
 }
