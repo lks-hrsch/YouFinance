@@ -1201,7 +1201,10 @@ export interface RecurringPayment {
 export interface RecurringView {
 	/** Booked last first */
 	payments: RecurringPayment[];
-	/** Of the payments listed that did not end, without own transfers, in euros */
+	/**
+	 * Of the payments listed that did not end, in euros. Without own transfers, and without joint accounts unless one is
+	 * asked for
+	 */
 	out_per_month: Money;
 	in_per_month: Money;
 	/** Items in force for which no transactions were found */

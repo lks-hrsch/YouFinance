@@ -30,7 +30,7 @@ They are neither income nor spending, so `transactions` leaves them out of its s
 3. Another own account has the same amount in the other direction within 3 days. Of several, the nearest two belong together,
    and each transaction belongs to one transfer only.
 
-Joint accounts are not own accounts here.
+Joint accounts are not own accounts here. Their payments are listed, but they are in no sum unless you ask for that account.
 
 ## What is recurring
 
@@ -72,10 +72,15 @@ An item of the budget finds its transactions by the first of these that fits:
 
 The plan knows the interval. So for a bill every 6 or 12 months, or one with a `payee`, a single payment in the last interval is
 enough to know when the next one is due. Costs that depend on behaviour, such as food, collect their transactions through
-`payee`, but get no due date.
+`payee`, everything from these payees, but get no due date.
 
-If a payment has ended and a new payee has the name of the item or fits its `payee`, the new one takes over with its first
-payment, for example after a change of the energy supplier.
+If two items want the same payment, the one whose amount fits better gets it, or the one with the longer name. If both fit
+equally well, neither does.
+
+If a payment stops and a new payee has the name of the item or fits its `payee`, the new one takes over with its first
+payment, for example after a change of the energy supplier. Nothing is expected from the one before any more. Another payment
+to the same payee is a new contract only if it comes at least 120 days later and costs about the same; otherwise it is taken
+for a final bill. That one belongs to the item, like the bills of earlier years, but it does not say when the next one is due.
 
 What is ambiguous is not connected. `recurring_payments` lists it with candidates and reasons, so that you or your agent can
 decide and set `payee`.
@@ -83,9 +88,9 @@ decide and set `payee`.
 What follows from a connection:
 
 - **Due date.** Used wherever the plan has none. A due date that was entered always wins.
-- **Full amount or share.** For split costs without `debit`, the amount booked answers it.
+- **Full amount or share.** For split costs without `debit`, the amount booked answers it, unless it lies in between.
 - **Open bills.** A bill that is booked does not count any more in `reserve_target` and `upcoming_payments`, even if it came
-  early. One that is due but not booked still does, for up to 31 days. If the transactions end before the bill, it counts as
+  early. One that is due but not booked still does, for up to 31 days, and it stays the next due date of its item. If the transactions end before the bill, it counts as
   paid after its day, as without transactions.
 - **Hints** in `overview`: payments that did not come, amounts that differ from the plan by more than 2 %, and recurring
   payments that are not in the plan.
@@ -95,12 +100,17 @@ All of this is worked out for every question and never stored. `budget` shows it
 
 ## Until payday
 
-`until_payday` takes the last balance of the account on which the salary arrives, subtracts every recurring payment that is
-still expected before the next salary, adds what is expected to come in, and divides the rest by the days. Transfers to your own
-pots count as payments. Food and other irregular spending is not set aside.
+`until_payday` takes the last balance of the account on which the salary arrives, subtracts every payment that is still expected
+before the next salary, adds what is expected to come in, and divides the rest by the days. Expected is what comes back
+regularly, and what an item of the budget knows from a single payment, such as a yearly bill. If the plan has a new price since
+the last payment, that one counts. Transfers to your own pots count as payments. Food and other irregular spending is not set
+aside.
 
-`missing` says what makes the answer uncertain: no salary found, a balance that is older than the last transactions or than a
-week, or a bill that is only in the plan.
+The salary itself never counts, also if it is late. If the balance is newer than the last transaction, what was due in between
+should be in it already: it is not counted, but named.
+
+`missing` says what makes the answer uncertain: no salary found or a late one, a balance that is older than the last
+transactions or than a week, and bills that are not counted, because they are only in the plan or nobody knows when they are due.
 
 ## In the app
 

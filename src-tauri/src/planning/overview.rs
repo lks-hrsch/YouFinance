@@ -53,7 +53,7 @@ pub fn overview(plan: &Plan, month: Month) -> OverviewView {
         history: wealth.history,
         emergency_fund: wealth.emergency_fund,
         reserve,
-        upcoming_payments: reserve::upcoming_payments(plan, today, today.add_days(UPCOMING_DAYS)),
+        upcoming_payments: reserve::upcoming_payments(plan, today.add_days(UPCOMING_DAYS)),
         next_goal,
         taxes,
         shared_accounts: wealth.accounts.into_iter().filter(|account| account.shared).collect(),

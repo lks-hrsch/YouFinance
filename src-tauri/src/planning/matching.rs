@@ -14,7 +14,10 @@
 //! Nothing of this is entered, so it is kept apart from the items, see [`Found`].
 
 use std::{
-    cell::LazyCell,
+    cell::{
+        LazyCell,
+        OnceCell,
+    },
     collections::{
         BTreeMap,
         HashMap,
@@ -24,6 +27,7 @@ use std::{
 
 use super::{
     bookings::Booking,
+    budget::due_dates,
     inputs::*,
     model::*,
     names::*,
@@ -40,6 +44,12 @@ const NEAR: f64 = 1.25;
 const FAR: f64 = 2.0;
 /// Days that a bill can come later than one interval after the one before
 const LATE_DAYS: i64 = 14;
+/// For a bill every 6 or 12 months. As long as an overdue bill counts as open
+const LONG_INTERVAL_LATE_DAYS: i64 = OPEN_DAYS;
+/// Days for which a bill that is not booked is still expected
+pub const OPEN_DAYS: i64 = 31;
+/// Days after the last payment, after which another one to the same payee is a new contract and no final bill
+const BREAK_DAYS: i64 = 120;
 const MAX_CANDIDATES: usize = 3;
 
 /// What the bookings say. It is worked out for every question and never stored.
@@ -51,6 +61,7 @@ pub struct Found {
     matches: Vec<Match>,
     by_item: HashMap<i32, usize>,
     by_booking: HashMap<i32, usize>,
+    by_stream: HashMap<usize, usize>,
 }
 
 #[derive(Clone, Debug)]
@@ -59,10 +70,10 @@ struct Match {
     items: Vec<i32>,
     by: MatchedBy,
     stream: Option<usize>,
-    /// Payments that ended before somebody else took over, such as the energy supplier before this one
-    stream_before: Option<usize>,
     /// Positions in the list of bookings, oldest first
     bookings: Vec<usize>,
+    /// Belong to the item as well, but are no evidence for a bill, such as a final bill or those of earlier years
+    others: Vec<usize>,
     /// The bookings follow the rhythm of the item, so they say when it is due
     regular: bool,
     interval: i32,
@@ -84,8 +95,7 @@ impl Found {
 
     /// Item and evidence of a stream.
     pub fn item_of_stream(&self, stream: usize) -> Option<(i32, MatchedBy)> {
-        let found =
-            self.matches.iter().find(|found| [found.stream, found.stream_before].contains(&Some(stream)))?;
+        let found = &self.matches[*self.by_stream.get(&stream)?];
         Some((*found.items.last()?, found.by))
     }
 
@@ -154,19 +164,76 @@ pub fn bill_state(plan: &Plan, item: &Row<BudgetItem>, due: Day, by: Day) -> Bil
     let seen = known_until.is_some_and(|booking| booking.day >= due) || days(due, by) <= GRACE_DAYS;
     // the first booking is where the history begins; and if later bills are booked, this one will not come any more
     let in_between = booked.first().is_some_and(|first| *first < due) && booked.iter().all(|day| *day < due);
-    if seen && in_between && !ended && days(due, by) <= 31 {
+    if seen && in_between && !ended && days(due, by) <= OPEN_DAYS {
         BillState::Open
     } else {
         BillState::Unknown
     }
 }
 
+/// What leaves or reaches the account with a bill, in all versions of an item.
+fn leaves(plan: &Plan, version: &Row<BudgetItem>) -> Money {
+    Money::from_cents(super::reserve::outflow(&completed(plan, version)))
+}
+
+/// Like the last payment, or as the plan says if it has a new amount since then.
+pub fn next_amount(plan: &Plan, item: i32, last: (Day, Money), usual: Money, date: Day) -> Money {
+    let versions = || plan.found().of_item(item).into_iter().flat_map(|found| &found.items);
+    let on = |day: Day| versions().filter_map(|id| plan.item(*id)).find(|version| applies(version, day));
+    match (on(last.0), on(date)) {
+        (Some(then), Some(next)) if then.id != next.id && leaves(plan, then) == last.1 => leaves(plan, next),
+        _ => usual,
+    }
+}
+
+/// A bill that no stream expects, because it was booked too seldom so far.
+pub struct SingleBill<'a> {
+    pub item: &'a Row<BudgetItem>,
+    /// The last one
+    pub booking: &'a Booking,
+    pub date: Day,
+    pub amount: Money,
+}
+
+/// Bills that are still to be paid before a day, of items whose bookings say when they are due, but are no stream.
+pub fn single_bills(plan: &Plan, before: Day) -> Vec<SingleBill<'_>> {
+    let mut bills = Vec::new();
+    for found in plan.found().matches.iter().filter(|found| found.regular && found.stream.is_none()) {
+        let Some(booking) = found.bookings.last().map(|index| &plan.bookings[*index]) else { continue };
+        for item in found.items.iter().filter_map(|id| plan.item(*id)) {
+            let known = completed(plan, item);
+            let days: Vec<Day> = open_dates(plan, &known).map(working_day).take_while(|date| *date < before).collect();
+            let last = (booking.day, Money(booking.amount.0.abs()));
+            bills.extend(days.into_iter().map(|date| {
+                let amount = next_amount(plan, item.id, last, last.1, date);
+                SingleBill { item, booking, date, amount }
+            }));
+        }
+    }
+    bills
+}
+
+/// The payments of the item are expected one by one: by its stream, or by [`single_bills`].
+pub fn is_expected(plan: &Plan, item: &Row<BudgetItem>) -> bool {
+    let found = plan.found().of_item(item.id).filter(|found| found.regular);
+    found.is_some_and(|found| found.stream.is_none_or(|stream| !plan.found().streams[stream].has_ended()))
+}
+
+/// Due dates of an item that are still to be paid: those from today on that are not booked yet, and overdue ones.
+pub fn open_dates<'a>(plan: &'a Plan, item: &'a Row<BudgetItem>) -> impl Iterator<Item = Day> + 'a {
+    due_dates(item, plan.today.add_days(-OPEN_DAYS)).filter(|due| match bill_state(plan, item, *due, plan.today) {
+        BillState::Booked => false,
+        BillState::Open => true,
+        BillState::Unknown => *due >= plan.today,
+    })
+}
+
 /// Payments from my accounts that still come back and belong to no item.
 pub fn not_in_plan(plan: &Plan) -> impl Iterator<Item = &Stream> {
-    let matched: HashSet<usize> = plan.found().matches.iter().filter_map(|found| found.stream).collect();
     plan.found().streams.iter().enumerate().filter_map(move |(index, stream)| {
         let mine = plan.account(stream.account_id).is_some_and(|account| !account.shared);
-        let open = !stream.incoming && !stream.own_transfer && !stream.has_ended() && !matched.contains(&index);
+        let open = !stream.incoming && !stream.own_transfer && !stream.has_ended();
+        let open = open && !plan.found().by_stream.contains_key(&index);
         (mine && open && stream.currency == "EUR").then_some(stream)
     })
 }
@@ -192,11 +259,15 @@ pub fn booked(plan: &Plan, item: &Row<BudgetItem>) -> Option<Booked> {
         planned_amount: planned_otherwise(plan, item, found),
         missing_since: stream.and_then(|stream| stream.missing_since),
         ended: stream.is_some_and(Stream::has_ended),
-        transactions: found.bookings.iter().rev().take(24).map(|index| plan.bookings[*index].id).collect(),
+        transactions: {
+            let mut all: Vec<usize> = found.bookings.iter().chain(&found.others).copied().collect();
+            all.sort_unstable_by_key(|index| std::cmp::Reverse(*index));
+            all.into_iter().take(24).map(|index| plan.bookings[index].id).collect()
+        },
     })
 }
 
-fn shown_name(booking: &Booking) -> String {
+pub fn shown_name(booking: &Booking) -> String {
     super::bookings::payees(std::slice::from_ref(booking)).name.remove(0)
 }
 
@@ -273,6 +344,15 @@ fn closeness(apart: f64) -> i32 {
     }
 }
 
+/// The best of several fits. If the full amount and the share fit equally well, nobody knows which one is debited.
+fn best_fit(fits: impl Iterator<Item = (i32, Option<Debit>)>) -> (i32, Option<Debit>) {
+    let fits: Vec<_> = fits.collect();
+    let best = fits.iter().map(|(fit, _)| *fit).max().unwrap_or_default();
+    let mut debits = fits.iter().filter(|(fit, _)| *fit == best).filter_map(|(_, debit)| *debit);
+    let first = debits.next();
+    (best, first.filter(|first| debits.all(|other| other == *first)))
+}
+
 /// An item that looks for its bookings, in all its versions.
 struct Seeker<'a> {
     versions: Vec<&'a Row<BudgetItem>>,
@@ -329,15 +409,13 @@ impl<'a> Seeker<'a> {
     fn amount(&self, amount: Money, day: Day) -> (i32, Option<Debit>) {
         let then = self.versions.iter().filter(|version| applies(version, day));
         let amounts = then.chain([&self.current]).flat_map(|version| expected_amounts(version));
-        let fits = amounts.map(|(expected, debit)| (closeness(apart(amount, expected)), debit));
-        fits.max_by_key(|(fit, _)| *fit).unwrap_or_default()
+        best_fit(amounts.map(|(expected, debit)| (closeness(apart(amount, expected)), debit)))
     }
 
     /// Also if the plan still has the amount before the last price change.
     fn amount_of(&self, stream: &Stream) -> (i32, Option<Debit>) {
         let amounts = [Some(stream.last_amount), Some(stream.usual_amount), stream.changed.map(|(before, _)| before)];
-        let fits = amounts.into_iter().flatten().map(|amount| self.amount(amount, stream.last));
-        fits.max_by_key(|(fit, _)| *fit).unwrap_or_default()
+        best_fit(amounts.into_iter().flatten().map(|amount| self.amount(amount, stream.last)))
     }
 
     fn follows_rules(&self, booking: &Booking, searchable: &str) -> bool {
@@ -349,6 +427,11 @@ impl<'a> Seeker<'a> {
 
     fn is_named(&self, searchable: &str) -> bool {
         !self.name.is_empty() && contains_words(searchable, self.name.iter())
+    }
+
+    /// If the names of two items are in a text, the longer one says more: "Car insurance" and not "Insurance".
+    fn name_points(&self) -> i32 {
+        self.name.len() as i32 * 4
     }
 
     /// The longest word that the name and the text share. It can be a part of a longer word in one of the two.
@@ -383,6 +466,7 @@ pub fn find(plan: &Plan) -> Found {
         known_until: BTreeMap::new(),
         matched: BTreeMap::new(),
         taken: HashSet::new(),
+        texts: OnceCell::new(),
     };
     if plan.bookings.is_empty() {
         return Found::default();
@@ -393,6 +477,7 @@ pub fn find(plan: &Plan) -> Found {
     search.by_word();
     search.by_amount();
     search.by_successor();
+    search.by_history();
     search.found()
 }
 
@@ -409,41 +494,56 @@ struct SearchState<'a> {
     matched: BTreeMap<usize, Match>,
     /// Streams that belong to an item
     taken: HashSet<usize>,
+    /// Of every booking
+    texts: OnceCell<Vec<String>>,
 }
 
 impl SearchState<'_> {
+    fn texts(&self) -> &[String] {
+        self.texts.get_or_init(|| self.plan.bookings.iter().map(Booking::searchable).collect())
+    }
+
+    fn fit(&self, seeker: &Seeker, position: usize) -> i32 {
+        let booking = &self.plan.bookings[position];
+        seeker.amount(Money(booking.amount.0.abs()), booking.day).0
+    }
+
     fn by_payee(&mut self) {
         let claims: Vec<usize> =
             (0..self.seekers.len()).filter(|index| !self.seekers[*index].rules.is_empty()).collect();
         if claims.is_empty() {
             return;
         }
-        let texts: Vec<String> = self.plan.bookings.iter().map(Booking::searchable).collect();
+        // a budget such as food collects everything from its payees, also what comes back every month
         let pairs = self.pairs(|seeker, stream, last| {
             let fit = seeker.amount_of(stream).0;
-            (fit >= 1 && seeker.follows_rules(last, &last.searchable())).then_some(fit)
+            (fit >= 1 && seeker.is_bill() && seeker.follows_rules(last, &last.searchable())).then_some(fit)
         });
         self.assign(pairs, MatchedBy::Payee);
 
+        let open = |search: &Self| -> Vec<usize> {
+            claims.iter().copied().filter(|index| !search.matched.contains_key(index)).collect()
+        };
+        let of_payee = |search: &Self, index: usize| -> Vec<usize> {
+            let seeker = &search.seekers[index];
+            let texts = search.texts();
+            let follows = |position: &usize| seeker.follows_rules(&search.plan.bookings[*position], &texts[*position]);
+            search.free_bookings(seeker).filter(follows).collect()
+        };
         // one booking in the last interval is enough, because the plan knows the rhythm
+        let mut pairs = Vec::new();
+        for index in open(self).into_iter().filter(|index| self.seekers[*index].is_bill()) {
+            let recent = self.in_last_interval(&self.seekers[index], &of_payee(self, index));
+            let fits = recent.iter().map(|position| (index, *position, self.fit(&self.seekers[index], *position)));
+            // a quite different amount only if there is nothing else
+            pairs.extend(fits.filter(|(_, _, fit)| *fit >= 2 || (*fit == 1 && recent.len() == 1)));
+        }
+        for (index, position) in best_pairs(pairs) {
+            self.single(index, position, MatchedBy::Payee);
+        }
         let mut claimed: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
-        for index in claims.into_iter().filter(|index| !self.matched.contains_key(index)).collect::<Vec<_>>() {
-            let seeker = &self.seekers[index];
-            let bookings: Vec<usize> = self
-                .free_bookings(seeker)
-                .filter(|position| seeker.follows_rules(&self.plan.bookings[*position], &texts[*position]))
-                .collect();
-            let recent = self.in_last_interval(seeker, &bookings);
-            let fit = |position: &usize| {
-                let booking = &self.plan.bookings[*position];
-                seeker.amount(Money(booking.amount.0.abs()), booking.day).0
-            };
-            let exact: Vec<usize> = recent.iter().copied().filter(|position| fit(position) == 3).collect();
-            match (&exact[..], &recent[..]) {
-                ([one], _) => self.single(index, *one, MatchedBy::Payee),
-                ([], [one]) if fit(one) >= 1 && seeker.is_bill() => self.single(index, *one, MatchedBy::Payee),
-                _ => bookings.into_iter().for_each(|position| claimed.entry(position).or_default().push(index)),
-            }
+        for index in open(self) {
+            of_payee(self, index).into_iter().for_each(|position| claimed.entry(position).or_default().push(index));
         }
         // the rest belongs to the item, but does not say when it is due
         for (position, seekers) in claimed {
@@ -465,32 +565,27 @@ impl SearchState<'_> {
                 stream.other_account.and_then(|id| accounts.get(&id)).is_some_and(|name| seeker.is_named(name));
             let fit = seeker.amount_of(stream).0;
             let open = seeker.rules.is_empty() && fit >= 2;
-            (open && (to_pot || to_named || seeker.is_named(&last.searchable()))).then_some(fit)
+            let named = to_pot || to_named || seeker.is_named(&last.searchable());
+            (open && named).then_some(fit + seeker.name_points())
         });
         self.assign(pairs, MatchedBy::Name);
 
-        for index in 0..self.seekers.len() {
-            let seeker = &self.seekers[index];
+        let mut pairs = Vec::new();
+        for (index, seeker) in self.seekers.iter().enumerate() {
             let long = seeker.current.interval_months >= 6 && seeker.is_bill() && seeker.rules.is_empty();
             if !long || self.matched.contains_key(&index) {
                 continue;
             }
             let bookings: Vec<usize> = self.free_bookings(seeker).collect();
-            let mut fitting: Vec<(i32, usize)> = self
-                .in_last_interval(seeker, &bookings)
-                .into_iter()
-                .map(|position| {
-                    let booking = &self.plan.bookings[position];
-                    (seeker.amount(Money(booking.amount.0.abs()), booking.day).0, position)
-                })
-                // the whole name is there, so the price may have changed a lot
-                .filter(|(fit, position)| *fit >= 1 && seeker.is_named(&self.plan.bookings[*position].searchable()))
-                .collect();
-            let best = fitting.iter().map(|(fit, _)| *fit).max().unwrap_or_default();
-            fitting.retain(|(fit, _)| *fit == best);
-            if let [(_, one)] = fitting[..] {
-                self.single(index, one, MatchedBy::Name);
-            }
+            let recent = self.in_last_interval(seeker, &bookings).into_iter();
+            let named = recent.filter(|position| seeker.is_named(&self.plan.bookings[*position].searchable()));
+            let fits = named.map(|position| (index, position, self.fit(seeker, position)));
+            // the whole name is there, so the price may have changed a lot
+            let fits = fits.filter(|(_, _, fit)| *fit >= 1);
+            pairs.extend(fits.map(|(index, position, fit)| (index, position, fit + seeker.name_points())));
+        }
+        for (index, position) in best_pairs(pairs) {
+            self.single(index, position, MatchedBy::Name);
         }
     }
 
@@ -507,14 +602,6 @@ impl SearchState<'_> {
 
         // For a bill that was booked once there is no rhythm to compare. So the amount has to be the same, or the word has
         // to stand for this payee only, unlike "insurance".
-        let texts = LazyCell::new(|| self.plan.bookings.iter().map(Booking::searchable).collect::<Vec<_>>());
-        let payee = |booking: &Booking| payee_words(booking.counterparty.as_deref().unwrap_or_default());
-        let is_of_one_payee = |word: &str, of: &Booking| {
-            let (incoming, own) = (of.amount > Money::ZERO, payee(of));
-            let mut with_word = self.plan.bookings.iter().zip(texts.iter()).filter(|(_, text)| text.contains(word));
-            !own.is_empty()
-                && with_word.all(|(booking, _)| (booking.amount > Money::ZERO) != incoming || payee(booking) == own)
-        };
         let mut pairs = Vec::new();
         for (index, seeker) in self.seekers.iter().enumerate() {
             if seeker.current.interval_months < 6 || !searches(seeker) || self.matched.contains_key(&index) {
@@ -523,11 +610,11 @@ impl SearchState<'_> {
             let bookings: Vec<usize> = self.free_bookings(seeker).collect();
             for position in self.in_last_interval(seeker, &bookings) {
                 let booking = &self.plan.bookings[position];
-                let amount = Money(booking.amount.0.abs());
-                let fit = seeker.amount(amount, booking.day).0;
-                let text = Some(&texts[position]).filter(|_| fit >= 2);
+                let fit = self.fit(seeker, position);
+                let text = Some(&self.texts()[position]).filter(|_| fit >= 2);
                 let Some((text, word)) = text.and_then(|text| Some((text, seeker.shared_word(text)?))) else { continue };
-                let says_enough = fit == 3 || is_of_one_payee(word, booking);
+                let says_enough = fit == 3 || self.is_of_one_payee(word, booking);
+                let amount = Money(booking.amount.0.abs());
                 if says_enough && !self.is_name_of_another(seeker, text, amount, booking.day) {
                     pairs.push((index, position, fit));
                 }
@@ -536,6 +623,15 @@ impl SearchState<'_> {
         for (index, position) in best_pairs(pairs) {
             self.single(index, position, MatchedBy::Word);
         }
+    }
+
+    /// Nobody else I pay, or who pays me, has the word in a booking.
+    fn is_of_one_payee(&self, word: &str, of: &Booking) -> bool {
+        let payee = |booking: &Booking| payee_words(booking.counterparty.as_deref().unwrap_or_default());
+        let (incoming, own) = (of.amount > Money::ZERO, payee(of));
+        let mut with_word = self.plan.bookings.iter().zip(self.texts()).filter(|(_, text)| text.contains(word));
+        !own.is_empty()
+            && with_word.all(|(booking, _)| (booking.amount > Money::ZERO) != incoming || payee(booking) == own)
     }
 
     /// "Liability" in the text is the whole name of one item, so it is no sign for "Dog liability".
@@ -564,34 +660,135 @@ impl SearchState<'_> {
     /// A bill goes on with somebody else, for example after a change of the energy supplier. The first bookings of the new
     /// one show no rhythm yet, but the plan knows it.
     fn by_successor(&mut self) {
-        let ended = |found: &Match| found.stream.filter(|stream| self.streams[*stream].has_ended());
-        let ended: Vec<(usize, usize)> =
-            self.matched.iter().filter_map(|(index, found)| Some((*index, ended(found)?))).collect();
-        for (index, stream) in ended {
-            let seeker = &self.seekers[index];
-            let before = &self.streams[stream];
-            let named = |booking: &Booking, text: &str| match seeker.rules.is_empty() {
-                // from the same payee it is rather a final bill
-                true => seeker.is_named(text) && booking.counterparty.as_deref().map(payee_words) != Some(payee_words(&before.payee)),
-                false => seeker.follows_rules(booking, text),
-            };
-            let least = if seeker.rules.is_empty() { 2 } else { 1 };
-            let later = self.free_bookings(seeker).filter(|position| {
-                let booking = &self.plan.bookings[*position];
-                booking.day > before.last
-                    && seeker.is_bill()
-                    && seeker.amount(Money(booking.amount.0.abs()), booking.day).0 >= least
-                    && named(booking, &booking.searchable())
-            });
-            let mut later: Vec<usize> = later.collect();
-            let Some(newest) = later.last().map(|position| &self.plan.bookings[*position]) else { continue };
-            later.retain(|position| self.plan.bookings[*position].counterparty == newest.counterparty);
-            let (day, debit) = (newest.day, seeker.amount(Money(newest.amount.0.abs()), newest.day).1);
-            if let Some(found) = self.matched.get_mut(&index) {
-                found.bookings.extend(later);
-                (found.stream, found.stream_before) = (None, Some(stream));
-                (found.due_date, found.debit) = (Some(day), debit);
+        for index in self.matched.keys().copied().collect::<Vec<_>>() {
+            while let Some(before) = self.stopped(index) {
+                if let Some(next) = self.next_stream(index, before) {
+                    let (stream, debit) = (&self.streams[next], self.seekers[index].amount_of(&self.streams[next]).1);
+                    let bookings = stream.bookings.iter().map(|(_, position)| *position);
+                    let found = self.matched.get_mut(&index).expect("it is matched");
+                    found.bookings.extend(bookings);
+                    (found.stream, found.interval) = (Some(next), stream.interval_months);
+                    (found.due_date, found.debit) = (Some(stream.due_date()), debit);
+                    self.taken.insert(next);
+                } else if let Some(later) = self.next_bookings(index, before) {
+                    let (seeker, newest) = (&self.seekers[index], &self.plan.bookings[later[later.len() - 1]]);
+                    let found = self.matched.get_mut(&index).expect("it is matched");
+                    found.bookings.extend(later);
+                    (found.stream, found.interval) = (None, seeker.current.interval_months);
+                    found.due_date = Some(newest.day);
+                    found.debit = seeker.amount(Money(newest.amount.0.abs()), newest.day).1;
+                } else {
+                    break;
+                }
+                // nothing more is expected from the one before
+                (self.streams[before].status, self.streams[before].next) = (StreamStatus::Ended, None);
             }
+        }
+    }
+
+    /// The stream of an item, if it has ended or its next payment should have come by now.
+    fn stopped(&self, index: usize) -> Option<usize> {
+        let position = self.matched[&index].stream.filter(|_| self.seekers[index].is_bill())?;
+        let stream = &self.streams[position];
+        let known = self.known_until.get(&stream.account_id).copied().unwrap_or(self.plan.today);
+        let is_due = stream.expected().next().is_some_and(|next| next <= known);
+        (stream.status != StreamStatus::Active || is_due).then_some(position)
+    }
+
+    /// Whether a payment to somebody else can stand for the next one of a stream: not if it came long before that one.
+    fn replaces(&self, before: &Stream, day: Day) -> bool {
+        before.status != StreamStatus::Active || before.expected().next().is_none_or(|next| day >= next.add_days(-LATE_DAYS))
+    }
+
+    /// The payee or the whole name show that a booking belongs to an item. If only the name does, the amount has to be
+    /// similar.
+    fn is_evident(&self, seeker: &Seeker, booking: &Booking, fit: i32) -> bool {
+        let text = booking.searchable();
+        match seeker.rules.is_empty() {
+            true => fit >= 2 && seeker.is_named(&text),
+            false => fit >= 1 && seeker.follows_rules(booking, &text),
+        }
+    }
+
+    /// The only stream that began after the one before.
+    fn next_stream(&self, index: usize, before: usize) -> Option<usize> {
+        let (seeker, before) = (&self.seekers[index], &self.streams[before]);
+        let mut next = self.streams.iter().enumerate().filter(|(position, stream)| {
+            !self.taken.contains(position)
+                && !stream.has_ended()
+                && stream.first > before.last
+                && self.replaces(before, stream.last)
+                && stream.interval_months == seeker.current.interval_months
+                && seeker.can_be(stream.incoming, &stream.currency, stream.own_transfer)
+                && self.is_evident(seeker, self.last[*position], seeker.amount_of(stream).0)
+        });
+        next.next().map(|(position, _)| position).filter(|_| next.next().is_none())
+    }
+
+    /// Bookings of somebody else after the last one of a stream, oldest first.
+    fn next_bookings(&self, index: usize, before: usize) -> Option<Vec<usize>> {
+        let (seeker, before) = (&self.seekers[index], &self.streams[before]);
+        let payee = |booking: &Booking| payee_words(booking.counterparty.as_deref().unwrap_or_default());
+        let new_rhythm = seeker.current.interval_months != before.interval_months;
+        let goes_on = |position: &usize| {
+            let booking = &self.plan.bookings[*position];
+            let fit = self.fit(seeker, *position);
+            // from the same payee it is rather a final bill, unless it is a new contract
+            let days = (booking.day.0 - before.last.0).num_days();
+            let is_near = apart(Money(booking.amount.0.abs()), before.last_amount) <= NEAR;
+            let new_contract = (new_rhythm && fit >= 2) || (!seeker.rules.is_empty() && days >= BREAK_DAYS && is_near);
+            days > 0
+                && self.is_evident(seeker, booking, fit)
+                && (new_contract || payee(booking) != payee_words(&before.payee))
+        };
+        let mut later: Vec<usize> = self.free_bookings(seeker).filter(goes_on).collect();
+        let newest = *self.in_last_interval(seeker, &later).last()?;
+        if !self.replaces(before, self.plan.bookings[newest].day) {
+            return None;
+        }
+        let counterparty = |position: usize| &self.plan.bookings[position].counterparty;
+        later.retain(|position| *position <= newest && counterparty(*position) == counterparty(newest));
+        Some(later)
+    }
+
+    /// What belongs to an item as well, as its payee or its name show: earlier contracts, bills of earlier years, a final
+    /// bill. It says nothing about the next one.
+    fn by_history(&mut self) {
+        let mut claims: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+        let mut claimed_streams: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+        for (index, found) in &self.matched {
+            let seeker = &self.seekers[*index];
+            let by_text = matches!(found.by, MatchedBy::Payee | MatchedBy::Name);
+            if !found.regular || !by_text || !seeker.is_bill() {
+                continue;
+            }
+            let first = found.bookings.first().map(|position| self.plan.bookings[*position].day);
+            let belongs = |booking: &Booking, fit: i32| {
+                let text = booking.searchable();
+                let named = if seeker.rules.is_empty() { seeker.is_named(&text) } else { seeker.follows_rules(booking, &text) };
+                fit >= 1 && named
+            };
+            let free = self.free_bookings(seeker);
+            let free = free.filter(|position| belongs(&self.plan.bookings[*position], self.fit(seeker, *position)));
+            free.for_each(|position| claims.entry(position).or_default().push(*index));
+            for (position, stream) in self.streams.iter().enumerate() {
+                let is_before = first.is_some_and(|first| stream.last < first) && !self.taken.contains(&position);
+                let can_be = seeker.can_be(stream.incoming, &stream.currency, stream.own_transfer);
+                if is_before && can_be && belongs(self.last[position], seeker.amount_of(stream).0) {
+                    claimed_streams.entry(position).or_default().push(*index);
+                }
+            }
+        }
+        for (position, items) in claims {
+            if let ([index], booking) = (&items[..], position) {
+                self.matched.entry(*index).and_modify(|found| found.others.push(booking));
+            }
+        }
+        for (position, items) in claimed_streams {
+            let [index] = items[..] else { continue };
+            let bookings: Vec<usize> = self.streams[position].bookings.iter().map(|(_, booking)| *booking).collect();
+            self.taken.insert(position);
+            self.matched.entry(index).and_modify(|found| found.others.extend(bookings));
         }
     }
 
@@ -646,7 +843,7 @@ impl SearchState<'_> {
 
     /// Bookings that belong to no stream and no item and could belong to this one.
     fn free_bookings<'b>(&'b self, seeker: &'b Seeker) -> impl Iterator<Item = usize> + 'b {
-        let taken: HashSet<usize> = self.matched.values().flat_map(|found| found.bookings.iter().copied()).collect();
+        let taken = self.matched_bookings();
         let all = self.plan.bookings.iter().enumerate().filter(|(_, booking)| booking.day <= self.plan.today);
         all.filter(move |(position, booking)| {
             seeker.can_be(booking.amount > Money::ZERO, &booking.currency, booking.own_transfer)
@@ -656,33 +853,60 @@ impl SearchState<'_> {
         .map(|(position, _)| position)
     }
 
+    fn matched_bookings(&self) -> HashSet<usize> {
+        self.matched.values().flat_map(|found| found.bookings.iter().chain(&found.others).copied()).collect()
+    }
+
+    /// Those that can be the last bill of an item. Of two that lie an interval apart, the later one is.
     fn in_last_interval(&self, seeker: &Seeker, bookings: &[usize]) -> Vec<usize> {
         let interval = seeker.current.interval_months.min(1200);
+        let late = if interval >= 6 { LONG_INTERVAL_LATE_DAYS } else { LATE_DAYS };
         let recent = |position: &usize| {
             let booking = &self.plan.bookings[*position];
             let known = self.known_until.get(&booking.account_id).copied().unwrap_or(self.plan.today);
-            booking.day > known.add_months(-interval).add_days(-LATE_DAYS)
+            booking.day > known.add_months(-interval).add_days(-late)
         };
-        bookings.iter().copied().filter(recent).collect()
+        let recent: Vec<usize> = bookings.iter().copied().filter(recent).collect();
+        let is_followed = |position: &usize| {
+            let booking = &self.plan.bookings[*position];
+            let next = booking.day.add_months(interval);
+            recent.iter().map(|later| &self.plan.bookings[*later]).any(|later| {
+                let in_time = later.day >= next.add_days(-LATE_DAYS) && later.day <= next.add_days(late);
+                let is_similar = apart(Money(later.amount.0.abs()), Money(booking.amount.0.abs())) <= FAR;
+                in_time && is_similar && later.counterparty == booking.counterparty
+            })
+        };
+        recent.iter().copied().filter(|position| !is_followed(position)).collect()
     }
 
     fn found(self) -> Found {
         let open = self.open_items();
         let matches: Vec<Match> = self.matched.into_values().collect();
         let by_item = matches.iter().enumerate().flat_map(|(at, found)| found.items.iter().map(move |id| (*id, at)));
-        let by_booking = matches
+        let by_position: HashMap<usize, usize> = matches
             .iter()
             .enumerate()
-            .flat_map(|(at, found)| found.bookings.iter().map(move |position| (self.plan.bookings[*position].id, at)));
-        Found { by_item: by_item.collect(), by_booking: by_booking.collect(), streams: self.streams, open, matches }
+            .flat_map(|(at, found)| found.bookings.iter().chain(&found.others).map(move |position| (*position, at)))
+            .collect();
+        // also one of many payments to the payees of an item
+        let of_stream = |stream: &Stream| by_position.get(&stream.bookings[stream.bookings.len() - 1].1).copied();
+        let by_stream = self.streams.iter().enumerate().filter_map(|(index, stream)| Some((index, of_stream(stream)?)));
+        let by_booking = by_position.iter().map(|(position, at)| (self.plan.bookings[*position].id, *at));
+        Found {
+            by_item: by_item.collect(),
+            by_booking: by_booking.collect(),
+            by_stream: by_stream.collect(),
+            streams: self.streams,
+            open,
+            matches,
+        }
     }
 
     // --- what stays open ---
 
     fn open_items(&self) -> Vec<OpenItem> {
         let bookings = LazyCell::new(|| {
-            let matched: HashSet<usize> =
-                self.matched.values().flat_map(|found| found.bookings.iter().copied()).collect();
+            let matched = self.matched_bookings();
             let free = (0..self.plan.bookings.len())
                 .filter(|position| !matched.contains(position) && !self.in_stream.contains(position));
             free.collect::<Vec<usize>>()
@@ -802,8 +1026,8 @@ impl Seeker<'_> {
             items: self.versions.iter().map(|version| version.id).collect(),
             by,
             stream: None,
-            stream_before: None,
             bookings: Vec::new(),
+            others: Vec::new(),
             regular: false,
             interval: self.current.interval_months,
             due_date: None,
@@ -897,8 +1121,11 @@ pub fn recurring_payments(plan: &Plan, input: RecurringInput) -> Result<Recurrin
         })
         .collect();
 
+    // the money of a joint account is not mine alone
+    let shared = |name: &str| plan.account_named(name).is_some_and(|account| account.shared);
     let per_month = |direction: Direction| {
         let counted = payments.iter().filter(|payment| payment.direction == direction && payment.currency == "EUR");
+        let counted = counted.filter(|payment| account.is_some() || !shared(&payment.account));
         let counted = counted.filter(|payment| !payment.own_transfer && payment.status != StreamStatus::Ended);
         let cents = counted.map(|payment| payment.usual_amount.cents() / f64::from(payment.interval_months));
         Money::from_cents(cents.sum())
@@ -1187,6 +1414,148 @@ mod tests {
         assert_eq!(of(&plan([item], &bookings), 1).unwrap().due_date, due.map(day));
     }
 
+    /// The new supplier was paid once, or often enough for a rhythm of its own. The plan still has the old price.
+    #[rstest]
+    #[case::old_one_only_late(&["2026-12-10"], None)]
+    #[case::rhythm(&["2026-10-12", "2026-11-10", "2026-12-10"], None)]
+    #[case::payee(&["2026-10-12", "2026-11-10", "2026-12-10"], Some("Nordnetz; Seaguard"))]
+    fn nothing_is_expected_from_the_supplier_before(#[case] new: &[&str], #[case] payee: Option<&str>) {
+        let old = ["2026-05-11", "2026-06-10", "2026-07-10", "2026-08-10", "2026-09-10", "2026-10-12", "2026-11-10"];
+        let old = &old[..old.len() + 1 - new.len()];
+        let mut bookings = monthly(old, -60.0, "Nordnetz AG", "Strom");
+        bookings.extend(monthly(new, -63.0, "Seaguard SE", "Strom"));
+        bookings.push(("2026-12-14", -3.0, "Bakery", ""));
+        let item = BudgetItem { payee: payee.map(str::to_string), ..cost("Strom", 60.0, 1) };
+        let mut plan = plan([item], &bookings);
+        plan.today = day("2026-12-18");
+        plan.found = Default::default();
+        let found = of(&plan, 1).unwrap();
+        assert_eq!((found.payee.as_str(), found.amount, found.ended), ("Seaguard SE", euros(63.0), false));
+        assert_eq!((found.missing_since, found.transactions.len()), (None, old.len() + new.len()));
+        for stream in &plan.found().streams {
+            assert_eq!(stream.has_ended(), stream.payee.starts_with("Nord"), "{stream:?}");
+        }
+        assert_eq!(plan.found().streams.iter().filter(|stream| stream.next.is_some()).count(), new.len() / 3);
+        let view = recurring_payments(&plan, RecurringInput { include_ended: true, ..Default::default() }).unwrap();
+        assert!(view.payments.iter().all(|payment| payment.budget_item.is_some()));
+    }
+
+    /// The contract has ended, and what came after that is no new one.
+    #[rstest]
+    #[case::final_bill("Nordnetz", "2026-08-03", -37.5, "Nordnetz AG")]
+    #[case::final_bill_of_the_same_amount("Nordnetz", "2026-08-03", -61.0, "Nordnetz AG")]
+    #[case::paid_once_long_ago("Nordnetz; Seaguard", "2026-07-20", -60.0, "Seaguard SE")]
+    fn an_ended_contract_stays_ended(#[case] payee: &str, #[case] on: &str, #[case] amount: f64, #[case] who: &str) {
+        let months = ["2026-02-10", "2026-03-10", "2026-04-10", "2026-05-11", "2026-06-10"];
+        let mut bookings = monthly(&months, -60.0, "Nordnetz AG", "Strom");
+        bookings.extend([(on, amount, who, "Strom"), ("2026-12-14", -3.0, "Bakery", "")]);
+        let item = BudgetItem { payee: Some(payee.to_string()), ..cost("Strom", 60.0, 1) };
+        let found = of(&plan([item], &bookings), 1).unwrap();
+        assert_eq!((found.due_date, found.ended), (None, true));
+        // it belongs to the item nevertheless
+        assert_eq!(found.transactions.len(), 6);
+    }
+
+    /// The plan knows that a monthly payment is a yearly one now.
+    #[rstest]
+    #[case::name("Cloud storage", None)]
+    #[case::payee("Files", Some("Skybox"))]
+    fn another_rhythm_in_the_plan(#[case] name: &str, #[case] payee: Option<&str>) {
+        let months = ["2026-01-15", "2026-02-16", "2026-03-16", "2026-04-15", "2026-05-15"];
+        let mut bookings = monthly(&months, -10.0, "Skybox", "Cloud storage");
+        bookings.extend([("2026-06-15", -100.0, "Skybox", "Cloud storage"), ("2026-12-14", -3.0, "Bakery", "")]);
+        let payee = payee.map(str::to_string);
+        let before = BudgetItem { payee: payee.clone(), valid_to: Some(day("2026-05-31")), ..cost(name, 10.0, 1) };
+        let now = BudgetItem { payee, valid_from: Some(day("2026-06-01")), ..cost(name, 100.0, 12) };
+        let found = of(&plan([before, now], &bookings), 2).unwrap();
+        assert_eq!((found.due_date, found.ended), (Some(day("2026-06-15")), false));
+        assert_eq!((found.amount, found.transactions.len()), (euros(100.0), 6));
+    }
+
+    /// A budget such as food collects everything from its payees, whatever its amount is.
+    #[rstest]
+    #[case::one_purchase_is_the_whole_budget(50.0)]
+    #[case::the_box_is_most_of_it(130.0)]
+    #[case::more(400.0)]
+    fn a_budget_collects_all_its_transactions(#[case] amount: f64) {
+        let mut bookings = monthly(&TENTH, -120.0, "Green Box", "");
+        bookings.extend([
+            ("2026-11-20", -35.5, "Market Hall", ""),
+            ("2026-12-02", -41.2, "Market Hall", ""),
+            ("2026-12-09", -50.0, "Market Hall", ""),
+        ]);
+        let payee = Some("Market Hall; Green Box".to_string());
+        let food = BudgetItem { cost_type: Some(CostType::Variable), payee, ..cost("Food", amount, 1) };
+        let plan = plan([food], &bookings);
+        let found = of(&plan, 1).unwrap();
+        assert_eq!((found.transactions.len(), found.due_date), (8, None));
+        // so the box is in the plan
+        assert_eq!(not_in_plan(&plan).count(), 0);
+    }
+
+    /// Two items want the same booking: the amount decides, or the longer name, or nobody.
+    #[rstest]
+    #[case::amount(("Car", 310.0), ("Home", 300.0), Some("Nordschutz"), "", [false, true])]
+    #[case::amount_first(("Home", 300.0), ("Car", 310.0), Some("Nordschutz"), "", [true, false])]
+    #[case::equal(("Car", 300.0), ("Home", 300.0), Some("Nordschutz"), "", [false, false])]
+    #[case::longer_name(("Insurance", 300.0), ("Bike insurance", 290.0), None, "Bike insurance", [false, true])]
+    fn a_booking_goes_to_the_item_it_fits_best(
+        #[case] first: (&str, f64),
+        #[case] second: (&str, f64),
+        #[case] payee: Option<&str>,
+        #[case] text: &str,
+        #[case] expected: [bool; 2],
+    ) {
+        let items = [first, second]
+            .map(|(name, amount)| BudgetItem { payee: payee.map(str::to_string), ..cost(name, amount, 12) });
+        let bookings = [("2026-05-04", -300.0, "Nordschutz", text), ("2026-12-14", -3.0, "Bakery", "")];
+        let plan = plan(items, &bookings);
+        assert_eq!([1, 2].map(|id| of(&plan, id).is_some()), expected);
+        for item in &plan.found().open {
+            assert!(!expected.contains(&true) == (item.candidates.len() == 1), "{item:?}");
+        }
+    }
+
+    /// Between the share and the full amount, nobody knows which one is debited.
+    #[rstest]
+    #[case::full(-98.0, Some(Debit::Full))]
+    #[case::share(-51.0, Some(Debit::Share))]
+    #[case::in_between(-72.0, None)]
+    fn who_is_debited_is_not_guessed(#[case] amount: f64, #[case] debit: Option<Debit>) {
+        let item = BudgetItem { split_by: 2.0, payee: Some("Nordnetz".to_string()), ..cost("Strom", 100.0, 1) };
+        assert_eq!(of(&plan([item], &monthly(&TENTH, amount, "Nordnetz AG", "")), 1).unwrap().debit, debit);
+    }
+
+    /// Bills of earlier years belong to the item, but say nothing about the next one.
+    #[test]
+    fn earlier_bills_belong_to_the_item() {
+        let bookings = [
+            ("2024-03-01", -450.0, "Seaguard", ""),
+            ("2025-02-03", -470.0, "Seaguard", ""),
+            ("2026-03-20", -480.0, "Seaguard", ""),
+            ("2026-04-01", -15.0, "Seaguard", "Fee"),
+            ("2026-12-14", -3.0, "Bakery", ""),
+        ];
+        let item = BudgetItem { payee: Some("Seaguard".to_string()), ..cost("Car", 480.0, 12) };
+        let found = of(&plan([item], &bookings), 1).unwrap();
+        assert_eq!((found.due_date, found.transactions), (Some(day("2026-03-20")), vec![3, 2, 1]));
+    }
+
+    #[test]
+    fn joint_accounts_are_not_in_the_sums() {
+        let mut bookings = monthly(&TENTH, -800.0, "Landlord", "");
+        bookings.extend(monthly(&TENTH, -60.0, "Nordnetz AG", ""));
+        let mut plan = plan([], &bookings);
+        plan.accounts[1].data.shared = true;
+        plan.bookings.iter_mut().filter(|one| one.amount == euros(-800.0)).for_each(|one| one.account_id = 2);
+        plan.found = Default::default();
+        let sum = |account: Option<&str>| {
+            let account = account.map(|name| NameOrId(name.to_string()));
+            recurring_payments(&plan, RecurringInput { account, ..Default::default() }).unwrap().out_per_month
+        };
+        assert_eq!([sum(None), sum(Some("Main")), sum(Some("Pot account"))], [60.0, 60.0, 800.0].map(euros));
+    }
+
     /// The text has the whole name of one item and a part of the other one, whose amount fits better.
     #[test]
     fn the_name_of_another_item_is_no_evidence() {
@@ -1357,7 +1726,7 @@ mod tests {
         let mut bookings = QUARTERS.to_vec();
         let upcoming = |bookings: &[Short]| {
             let plan = quarterly(bookings, "2026-11-12");
-            let payments = upcoming_payments(&plan, plan.today, day("2027-03-01"));
+            let payments = upcoming_payments(&plan, day("2027-03-01"));
             payments.iter().map(|payment| payment.date).collect::<Vec<_>>()
         };
         assert_eq!(upcoming(&bookings[..3]), [day("2026-11-15"), day("2027-02-15")]);

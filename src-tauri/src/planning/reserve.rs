@@ -90,9 +90,9 @@ pub fn reserve_target(plan: &Plan, date: Day) -> ReserveView {
     }
 }
 
-/// Bills from a day on, both ends included, in order of their date. Dates are not moved to a working day. What is booked
-/// already is not upcoming any more.
-pub fn upcoming_payments(plan: &Plan, from: Day, to: Day) -> Vec<UpcomingPayment> {
+/// Bills up to a day that are still to be paid, in order of their date: also overdue ones, but not what is booked already.
+/// Dates are not moved to a working day.
+pub fn upcoming_payments(plan: &Plan, to: Day) -> Vec<UpcomingPayment> {
     let bills = plan
         .items
         .iter()
@@ -100,9 +100,7 @@ pub fn upcoming_payments(plan: &Plan, from: Day, to: Day) -> Vec<UpcomingPayment
         .map(|item| completed(plan, item));
     let mut payments: Vec<_> = bills
         .flat_map(|item| {
-            let dates = due_dates(&item, from).take_while(|due| *due <= to);
-            let open = dates.filter(|due| bill_state(plan, &item, *due, plan.today) != BillState::Booked);
-            let payments = open.map(|date| UpcomingPayment {
+            let payments = open_dates(plan, &item).take_while(|due| *due <= to).map(|date| UpcomingPayment {
                 id: item.id,
                 name: item.name.clone(),
                 date,
@@ -158,7 +156,7 @@ fn version_on<'a>(versions: &[&'a Row<BudgetItem>], day: Day) -> Option<&'a Row<
 }
 
 /// What leaves my account with every bill, in cents.
-fn outflow(item: &BudgetItem) -> f64 {
+pub(super) fn outflow(item: &BudgetItem) -> f64 {
     if item.debit == Some(Debit::Full) {
         item.amount.cents()
     } else {
@@ -655,7 +653,7 @@ mod tests {
 
     #[test]
     fn upcoming_payments_are_what_leaves_my_account() {
-        let plan = plan([
+        let mut plan = plan([
             BudgetItem { interval_months: 3, debit: Some(Debit::Share), ..split("2026-11-30", 0) },
             split("2026-02-01", 5),
             BudgetItem { interval_months: 1, ..yearly("2026-02-10") },
@@ -663,7 +661,8 @@ mod tests {
             BudgetItem { valid_to: Some(day("2027-02-09")), ..yearly("2026-02-10") },
             BudgetItem { kind: ItemKind::Saving, pot: None, ..yearly("2026-05-30") },
         ]);
-        let payments = upcoming_payments(&plan, day("2027-02-01"), day("2027-05-30"));
+        plan.today = day("2027-02-01");
+        let payments = upcoming_payments(&plan, day("2027-05-30"));
         let payments: Vec<_> = payments.iter().map(|payment| (payment.id, payment.date, payment.amount)).collect();
         assert_eq!(
             payments,

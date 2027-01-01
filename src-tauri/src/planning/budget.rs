@@ -55,11 +55,11 @@ pub fn due_dates(item: &BudgetItem, from: Day) -> impl Iterator<Item = Day> {
     })
 }
 
-/// The next one that is not booked yet. Also if the amount changes before: then it is a bill of the version that follows.
+/// The next one that is still to be paid, or an overdue one. Also if the amount changes before: then it is a bill of the version that follows.
 fn next_due(plan: &Plan, item: &Row<BudgetItem>) -> Option<Day> {
-    let item = &completed(plan, item);
-    let is_open = |due: &Day| bill_state(plan, item, *due, plan.today) != BillState::Booked;
-    due_dates(item, plan.today).find(is_open).or_else(|| {
+    let item = completed(plan, item);
+    let next = open_dates(plan, &item).next();
+    next.or_else(|| {
         let start = item.valid_to?.add_days(1);
         let next = plan.items.iter().find(|next| next.valid_from == Some(start) && same_name(&next.name, &item.name))?;
         next_due(plan, next)

@@ -120,6 +120,15 @@ impl Stream {
         dates.reduce(best).unwrap_or_default()
     }
 
+    /// Days after the expected one on which the payment can still be booked.
+    pub fn grace_days(&self) -> i64 {
+        if self.interval_months > 3 {
+            LONG_INTERVAL_GRACE_DAYS
+        } else {
+            GRACE_DAYS
+        }
+    }
+
     pub fn has_ended(&self) -> bool {
         self.status == StreamStatus::Ended
     }
@@ -680,7 +689,7 @@ fn stream(
     };
     let known = known_until.get(&stream.account_id).copied().unwrap_or(today);
     let long = stream.interval_months > 3;
-    let grace = if long { LONG_INTERVAL_GRACE_DAYS } else { GRACE_DAYS };
+    let grace = stream.grace_days();
     let (next, following) = {
         let mut expected = stream.expected();
         (expected.next().unwrap_or(today), expected.next().unwrap_or(today))

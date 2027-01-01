@@ -482,7 +482,8 @@ pub struct Candidate {
 pub struct RecurringView {
     /// Booked last first
     pub payments: Vec<RecurringPayment>,
-    /// Of the payments listed that did not end, without own transfers, in euros
+    /// Of the payments listed that did not end, in euros. Without own transfers, and without joint accounts unless one is
+    /// asked for
     pub out_per_month: Money,
     pub in_per_month: Money,
     /// Items in force for which no transactions were found
