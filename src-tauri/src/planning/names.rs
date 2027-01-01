@@ -242,9 +242,10 @@ pub enum PayeeRule {
     Words(Vec<String>),
 }
 
-/// The alternatives of a payee, which are separated by semicolons.
+/// The alternatives of a payee, which are separated by semicolons. "KD4711 Stadtwerke Nord" has the form of an IBAN too,
+/// so the check digits decide.
 pub fn payee_rules(payee: &str) -> Vec<PayeeRule> {
-    let rules = payee.split(';').map(|part| match iban(part) {
+    let rules = payee.split(';').map(|part| match checked_iban(part) {
         Some(iban) => PayeeRule::Iban(iban),
         None => PayeeRule::Words(words(part)),
     });
@@ -340,6 +341,9 @@ mod tests {
             payee_rules("Strom Nord; DE09 0000 0000 0000 0000 01 ;;Stadtwerke"),
             [word(&["strom", "nord"]), PayeeRule::Iban("DE09000000000000000001".to_string()), word(&["stadtwerke"])]
         );
+        // a customer number in front of a name is no IBAN, and neither is one with a typing error
+        assert_eq!(payee_rules("KD4711 Stadtwerke Nord"), [word(&["kd4711", "stadtwerke", "nord"])]);
+        assert_eq!(payee_rules("DE10000000000000000001"), [word(&["de10000000000000000001"])]);
         assert!(payee_rules(" ; - ").is_empty());
         let text = searchable("Abschlag STROM Stadtwerke Nord");
         assert!(contains_words(&text, words("Strom Nord").iter()));
