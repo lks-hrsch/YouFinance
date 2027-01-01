@@ -23,13 +23,16 @@ use serde_json::{
 };
 
 use super::{
+    bookings,
     breakdown,
     budget,
     charts,
     goals,
     holdings,
     import,
+    import_transactions,
     inputs::*,
+    matching,
     model::*,
     overview,
     plan::Plan,
@@ -219,6 +222,26 @@ pub static TOOLS: &[Tool] = &[
         },
     },
     Tool {
+        name: "transactions",
+        description: "Bank transactions: what was paid to or received from somebody, or spent in a time. Filter by account, \
+                      days, text, direction, amount or budget item, and add up per month, counterparty or budget item. \
+                      The total covers everything that matches, not only what is listed. Transfers between my own accounts \
+                      are left out unless asked for. known_days says for which days there are transactions at all.",
+        access: Access::Read,
+        schema: schema_of::<TransactionsInput>,
+        run: |connection, arguments| read(connection, arguments, bookings::transactions),
+    },
+    Tool {
+        name: "recurring_payments",
+        description: "Payments that come back every 1, 2, 3, 6 or 12 months, found in the transactions: payee, rhythm, next \
+                      expected day, price changes, what is late or has ended, and the budget item each belongs to. Also \
+                      lists budget items whose transactions are not known for certain, with candidates and reasons: ask \
+                      which one is right, or set its payee with set_budget_item.",
+        access: Access::Read,
+        schema: schema_of::<RecurringInput>,
+        run: |connection, arguments| read(connection, arguments, matching::recurring_payments),
+    },
+    Tool {
         name: "wealth",
         description: "Net worth on a day: all accounts with balances, joint accounts (shown, not counted), things that lose \
                       value, limits, emergency fund with its sources and how many months it covers, and the history.",
@@ -338,7 +361,8 @@ pub static TOOLS: &[Tool] = &[
         name: "set_budget_item",
         description: "Create a budget item, or change one by id. Only the given fields change; null clears one. If an amount \
                       changes from a date on, give change_from, so that past months keep their figures: that makes a new \
-                      version of the item. To end an item, set valid_to; versions after that day are removed.",
+                      version of the item. To end an item, set valid_to; versions after that day are removed. Due dates \
+                      come from the transactions if they show them; if the item does not find its transactions, set payee.",
         access: Access::Write,
         schema: || {
             patch_schema::<BudgetItem>(
@@ -371,7 +395,8 @@ pub static TOOLS: &[Tool] = &[
     Tool {
         name: "set_account",
         description: "Create an account, or change one by id or name: kind, bank, whether it belongs to the emergency fund, \
-                      is a joint account or should be hidden; for loans the rate and payment.",
+                      is a joint account or should be hidden; its IBAN, so that transfers to it are recognised; for loans the \
+                      rate and payment.",
         access: Access::Write,
         schema: || patch_schema::<Account>(with_id(json!({})), &[]),
         run: |connection, mut arguments| {
@@ -494,6 +519,17 @@ pub static TOOLS: &[Tool] = &[
         access: Access::Write,
         schema: schema_of::<ImportHoldingsInput>,
         run: |connection, arguments| output(holdings::import_fund_holdings(connection, input(arguments)?)?),
+    },
+    Tool {
+        name: "import_transactions",
+        description: "Add bank transactions to an account: from a bank statement (CSV or MT940), or as rows read somewhere \
+                      else. What is there already is not added again, so overlapping statements do no harm. All or nothing. \
+                      Pass the warnings on.",
+        access: Access::Write,
+        schema: schema_of::<ImportTransactionsInput>,
+        run: |connection, arguments| {
+            output(import_transactions::import_transactions(connection, Day::today(), input(arguments)?)?)
+        },
     },
 ];
 

@@ -90,6 +90,7 @@ diesel::table! {
         sort_order -> Integer,
         note -> Nullable<Text>,
         created_at -> Text,
+        payee -> Nullable<Text>,
     }
 }
 
@@ -214,6 +215,13 @@ diesel::table! {
 }
 
 diesel::table! {
+    transaction_details (transaction_id) {
+        transaction_id -> Integer,
+        own_transfer -> Bool,
+    }
+}
+
+diesel::table! {
     transaction_providers (transaction_id, provider_id) {
         transaction_id -> Integer,
         provider_id -> Integer,
@@ -286,6 +294,7 @@ diesel::allow_tables_to_appear_in_same_query!(
     securities,
     tags,
     tax_allowances,
+    transaction_details,
     transaction_providers,
     transaction_tags,
     transactions,

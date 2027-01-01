@@ -8,7 +8,10 @@ use serde_with::skip_serializing_none;
 use typeshare::typeshare;
 
 use super::{
-    inputs::BreakdownBy,
+    inputs::{
+        BreakdownBy,
+        Direction,
+    },
     model::*,
     types::*,
 };
@@ -37,7 +40,43 @@ pub struct BudgetLine {
     pub monthly_total: Money,
     /// My share per year
     pub yearly_share: Money,
+    /// From the due date entered, or else from the transactions
     pub next_due: Option<Day>,
+    /// What the transactions say about the item. It is not part of the plan and not stored
+    pub booked: Option<Booked>,
+}
+
+/// Transactions found for a budget item, and what follows from them.
+#[skip_serializing_none]
+#[typeshare]
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Booked {
+    /// As the bank names it
+    pub payee: String,
+    pub account: String,
+    pub matched_by: MatchedBy,
+    /// The due date that is used, because none is entered
+    pub due_date: Option<Day>,
+    /// Split costs: what the transactions show, because it is not entered
+    pub debit: Option<Debit>,
+    /// Last transaction
+    pub last: Day,
+    /// Its amount, without sign
+    pub amount: Money,
+    /// The amount is different most of the time
+    pub varies: bool,
+    /// Amount before the last price change
+    pub amount_before: Option<Money>,
+    /// First transaction with the amount of today
+    pub changed_on: Option<Day>,
+    /// What the plan expects on the account, if something else is booked
+    pub planned_amount: Option<Money>,
+    /// It was expected on this day and did not come
+    pub missing_since: Option<Day>,
+    /// It did not come several times
+    pub ended: bool,
+    /// Ids of the transactions, newest first, at most 24
+    pub transactions: Vec<i32>,
 }
 
 /// Expenses of one cost type, essential or extra.
@@ -169,6 +208,8 @@ pub struct YearlyCost {
     /// 1 = January; empty if the due date is unknown
     pub due_months: Vec<i32>,
     pub next_due: Option<Day>,
+    /// The due date is not entered, it comes from the transactions
+    pub due_from_transactions: bool,
     pub pot: Option<String>,
 }
 
@@ -209,8 +250,11 @@ pub struct ReserveItem {
     pub name: String,
     /// What has to be there today for this item
     pub target: Money,
-    /// The due date that decides the target, moved to the next bank working day
+    /// The due date that decides the target, moved to the next bank working day. In the past: the bill is late, but not
+    /// booked yet
     pub due: Day,
+    /// The due date is not entered, it comes from the transactions
+    pub due_from_transactions: bool,
     /// All bills from today up to and including that date
     pub outflow: Money,
     /// What the next refill brings for this item
@@ -257,10 +301,195 @@ pub struct ReserveView {
 pub struct UpcomingPayment {
     pub id: i32,
     pub name: String,
-    /// As entered; banks book on the next working day
+    /// Banks book on the next working day
     pub date: Day,
+    /// The due date is not entered, it comes from the transactions
+    pub due_from_transactions: bool,
     /// What leaves my account
     pub amount: Money,
+}
+
+// --- transactions ------------------------------------------------------------------------------------------------------
+
+/// Sums of transactions in euros.
+#[typeshare]
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct BookingTotals {
+    /// Also those in other currencies
+    pub count: i32,
+    pub money_in: Money,
+    /// Without sign
+    pub money_out: Money,
+    /// In minus out
+    pub net: Money,
+}
+
+#[typeshare]
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct CurrencyTotal {
+    pub currency: String,
+    /// In this currency
+    pub money_in: Money,
+    pub money_out: Money,
+}
+
+#[skip_serializing_none]
+#[typeshare]
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct TransactionEntry {
+    pub id: i32,
+    pub date: Day,
+    pub account: String,
+    /// Negative: money left the account. In `currency`
+    pub amount: Money,
+    pub currency: String,
+    pub counterparty: Option<String>,
+    /// Only with show_ibans
+    pub iban: Option<String>,
+    pub text: String,
+    /// Only with show_ibans
+    pub mandate_reference: Option<String>,
+    /// Between two of my accounts: neither income nor spending
+    pub own_transfer: bool,
+    pub other_account: Option<String>,
+    /// Name of the budget item it belongs to
+    pub budget_item: Option<String>,
+}
+
+#[typeshare]
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct TransactionGroup {
+    /// Month as YYYY-MM, counterparty, or budget item
+    pub label: String,
+    pub total: BookingTotals,
+}
+
+/// First and last day with transactions of an account. Nothing is known about the days outside.
+#[typeshare]
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct AccountBookings {
+    pub account: String,
+    pub first: Day,
+    pub last: Day,
+}
+
+#[skip_serializing_none]
+#[typeshare]
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct TransactionsView {
+    /// All that match, not only those listed
+    pub total: BookingTotals,
+    /// Not in the total, because amounts are not converted
+    pub other_currencies: Vec<CurrencyTotal>,
+    /// Transfers between my own accounts that match and are neither listed nor in the total
+    pub own_transfers_left_out: Option<BookingTotals>,
+    pub groups: Vec<TransactionGroup>,
+    /// Groups beyond the 100 largest
+    pub more_groups: i32,
+    /// Newest first
+    pub transactions: Vec<TransactionEntry>,
+    pub known_days: Vec<AccountBookings>,
+}
+
+// --- recurring payments ------------------------------------------------------------------------------------------------
+
+/// A payment that comes back, found in the transactions.
+#[skip_serializing_none]
+#[typeshare]
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct RecurringPayment {
+    pub payee: String,
+    pub account: String,
+    pub direction: Direction,
+    /// 1 = monthly, 3 = quarterly, 12 = yearly
+    pub interval_months: i32,
+    /// Day of the month on which it is due, 31 = the last one. Banks book on a working day
+    pub day: i32,
+    pub currency: String,
+    /// Last amount, without sign
+    pub amount: Money,
+    /// The amount is different most of the time
+    pub varies: bool,
+    /// What to expect next: the last amount, or the average of a year if it varies
+    pub usual_amount: Money,
+    pub amount_before: Option<Money>,
+    /// First transaction after the last price change
+    pub changed_on: Option<Day>,
+    pub per_month: Money,
+    pub per_year: Money,
+    pub first: Day,
+    pub last: Day,
+    pub count: i32,
+    pub status: StreamStatus,
+    pub next_expected: Option<Day>,
+    /// It was expected on this day and did not come
+    pub missing_since: Option<Day>,
+    pub own_transfer: bool,
+    pub other_account: Option<String>,
+    pub budget_item: Option<BudgetItemMatch>,
+    /// Items without transactions it could belong to
+    pub possible_items: Vec<PossibleItem>,
+    /// Ids of the transactions, newest first, at most 24
+    pub transactions: Vec<i32>,
+}
+
+#[typeshare]
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct BudgetItemMatch {
+    pub id: i32,
+    pub name: String,
+    pub matched_by: MatchedBy,
+}
+
+#[typeshare]
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct PossibleItem {
+    pub id: i32,
+    pub name: String,
+    pub reason: String,
+}
+
+/// A budget item whose transactions are not known for certain.
+#[typeshare]
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct OpenItem {
+    pub id: i32,
+    pub name: String,
+    /// As planned, before splitting
+    pub amount: Money,
+    pub interval_months: i32,
+    pub problem: String,
+    /// Best first. If one is right, set_budget_item with its payee makes the connection
+    pub candidates: Vec<Candidate>,
+}
+
+#[skip_serializing_none]
+#[typeshare]
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Candidate {
+    pub payee: String,
+    pub account: String,
+    pub amount: Money,
+    /// Missing: booked only once so far
+    pub interval_months: Option<i32>,
+    pub last: Day,
+    pub reason: String,
+    pub transactions: Vec<i32>,
+}
+
+#[typeshare]
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct RecurringView {
+    /// Booked last first
+    pub payments: Vec<RecurringPayment>,
+    /// Of the payments listed that did not end, without own transfers, in euros
+    pub out_per_month: Money,
+    pub in_per_month: Money,
+    /// Items in force for which no transactions were found
+    pub items_without_transactions: Vec<OpenItem>,
+    /// A rhythm needs three transactions, or two that are half a year or a year apart. What was booked less often since the
+    /// first day is not listed
+    pub known_days: Vec<AccountBookings>,
 }
 
 // --- wealth ------------------------------------------------------------------------------------------------------------

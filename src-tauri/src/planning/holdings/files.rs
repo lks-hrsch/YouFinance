@@ -60,7 +60,7 @@ pub fn read(path: &str) -> Result<Vec<u8>> {
 }
 
 fn too_large() -> String {
-    "the file is too large to be a list of holdings".to_string()
+    "the file is too large".to_string()
 }
 
 /// Every table the file may hold. Only the content counts, because names lie: iShares calls its XML files ".xls".
@@ -139,7 +139,8 @@ fn clean(cell: &str) -> String {
     cell.replace(['\u{a0}', '\u{202f}'], " ").trim().to_string()
 }
 
-fn decode(content: &[u8]) -> String {
+/// Text in the encodings that banks and fund companies use.
+pub fn decode(content: &[u8]) -> String {
     let utf16 = |unit: fn([u8; 2]) -> u16| {
         let units: Vec<u16> = content[2..].chunks_exact(2).map(|pair| unit([pair[0], pair[1]])).collect();
         String::from_utf16_lossy(&units)

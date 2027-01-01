@@ -1,6 +1,6 @@
 //! Reading what a fund consists of from the files issuers publish.
 
-mod files;
+pub(super) mod files;
 pub(super) mod labels;
 mod values;
 

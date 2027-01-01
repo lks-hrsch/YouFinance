@@ -6,16 +6,21 @@
 //! [`store`] loads everything into a [`plan::Plan`]; the calculations are pure functions on it. Amounts are whole cents
 //! ([`types::Money`]); parts of an amount stay fractional until they are shown.
 
+pub mod bookings;
 pub mod breakdown;
 pub mod budget;
 pub mod charts;
 pub mod goals;
 pub mod holdings;
 pub mod import;
+pub mod import_transactions;
 pub mod inputs;
+pub mod matching;
 pub mod model;
+pub mod names;
 pub mod overview;
 pub mod plan;
+pub mod recurring;
 pub mod reserve;
 pub mod store;
 pub mod taxes;

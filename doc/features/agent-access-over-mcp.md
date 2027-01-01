@@ -71,6 +71,8 @@ These only read:
 | `transfers` | How much goes from the main account to which pot on payday? |
 | `yearly_costs` | What is not paid monthly, when is it due, and what do I put aside for it? |
 | `reserve_target` | How much has to be on the account for bills today? |
+| `transactions` | What did I pay to somebody, or spend in a month? Filters, groups and adds up. |
+| `recurring_payments` | What comes back regularly, when next, what changed, and which item of the budget is it? See [Recurring payments](./recurring-payments.md). |
 | `wealth` | What do I own and owe, and how did that change? How long does the emergency fund last? |
 | `loans` | What is left to pay, until when, and with how much interest? |
 | `goals` | Which goals are reached, what is next, and how far is financial independence? |
@@ -103,6 +105,7 @@ These change something and are missing with `--read-only`:
 | `import_plan` | Replace the plan with the one in a file. |
 | `export_plan` | Return the whole plan or write it to a new file, as a backup or to edit it. |
 | `import_fund_holdings` | Import what a fund consists of from the file of its issuer. |
+| `import_transactions` | Add transactions from a bank statement or as rows. What is there already is not added again. |
 
 Each tool tells the client whether it only reads or can destroy something, so that the client can ask you first. Arguments and
 results are described in the schemas the program sends.
@@ -133,8 +136,9 @@ If there is nothing to draw yet, the tool says what is missing instead of return
 - The database stays on your computer. The program itself sends nothing anywhere.
 - **What a tool returns becomes part of your chat.** It goes to the provider of the model your agent uses, unless the model
   runs on your own computer. If you ask about your net worth, the provider sees your accounts and balances.
+- IBANs are left out of `transactions` and `export_plan` unless the agent asks for them with `show_ibans` or `with_ibans`.
 - Credentials for bank connections are never returned by any tool, and neither are they logged.
-- `import_plan` and `import_fund_holdings` read the file whose path the agent gives.
+- `import_plan`, `import_fund_holdings` and `import_transactions` read the file whose path the agent gives.
 - With `--read-only` the agent cannot change anything, which is a good way to start.
 
 ## Protocol

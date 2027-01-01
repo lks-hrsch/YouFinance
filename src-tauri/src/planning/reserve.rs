@@ -8,7 +8,9 @@
 //! But a later one can need more, for example after a price rise that is known today, or if a weekend moves the next bill
 //! to the day of a refill and the one after that not. So all bills of many years count, see [`YEARS`].
 //!
-//! Nothing is matched with bookings. Bills before the day asked for count as paid, bills due on that day are still open.
+//! Due dates come from the plan, or else from the bookings (see `matching`). Where an item has bookings, they decide which
+//! bills are open: one that is booked is paid, also if it came early, and one that is due but not booked still has to be
+//! paid. Without bookings, bills before the day asked for count as paid, and bills due on that day are still open.
 //! Refills on that day, and what the others owe for earlier bills, count as received: if it is late, the balance is short,
 //! not the target.
 
@@ -24,6 +26,7 @@ use super::{
         due_dates,
         monthly_share,
     },
+    matching::*,
     model::*,
     plan::*,
     types::*,
@@ -45,18 +48,22 @@ pub fn reserve_target(plan: &Plan, date: Day) -> ReserveView {
     let mut needs: Vec<(f64, ReserveItem)> = Vec::new();
     let next_refill = settings.refill_day.and_then(|refill_day| refills(refill_day, date).next());
 
+    let items: Vec<_> = plan.items.iter().map(|item| completed(plan, item)).collect();
     if let (Some(refill_day), Some(next_refill)) = (settings.refill_day, next_refill) {
-        for versions in items_on_account(plan) {
+        for versions in items_on_account(plan, &items) {
             let Some(current) = versions.iter().position(|version| !is_over(version, date)) else {
                 continue;
             };
             if versions[0].valid_from.is_some_and(|start| start > next_refill) {
                 continue;
             }
-            let gaps: Vec<_> = versions[current..].iter().flat_map(|version| missing_details(version)).collect();
+            let gaps: Vec<_> = versions[current..].iter().flat_map(|version| missing_details(plan, version)).collect();
             if gaps.is_empty() {
                 let current = version_on(&versions, date).unwrap_or(versions[current]);
-                needs.extend(need(&versions, current, date, refill_day, next_refill));
+                let bills = bills(plan, &versions, date);
+                needs.extend(need(&bills, &versions, current, date, refill_day, next_refill).map(|(cents, item)| {
+                    (cents, ReserveItem { due_from_transactions: is_due_by_bookings(plan, item.id), ..item })
+                }));
             } else {
                 missing.extend(gaps);
             }
@@ -83,20 +90,26 @@ pub fn reserve_target(plan: &Plan, date: Day) -> ReserveView {
     }
 }
 
-/// Bills from a day on, both ends included, in order of their date. Dates are as entered, not moved to a working day.
+/// Bills from a day on, both ends included, in order of their date. Dates are not moved to a working day. What is booked
+/// already is not upcoming any more.
 pub fn upcoming_payments(plan: &Plan, from: Day, to: Day) -> Vec<UpcomingPayment> {
     let bills = plan
         .items
         .iter()
-        .filter(|item| item.kind != ItemKind::Income && item.paid_by.is_none() && item.interval_months > 1);
+        .filter(|item| item.kind != ItemKind::Income && item.paid_by.is_none() && item.interval_months > 1)
+        .map(|item| completed(plan, item));
     let mut payments: Vec<_> = bills
         .flat_map(|item| {
-            due_dates(item, from).take_while(move |due| *due <= to).map(|date| UpcomingPayment {
+            let dates = due_dates(&item, from).take_while(|due| *due <= to);
+            let open = dates.filter(|due| bill_state(plan, &item, *due, plan.today) != BillState::Booked);
+            let payments = open.map(|date| UpcomingPayment {
                 id: item.id,
                 name: item.name.clone(),
                 date,
-                amount: Money::from_cents(outflow(item)),
-            })
+                due_from_transactions: is_due_by_bookings(plan, item.id),
+                amount: Money::from_cents(outflow(&item)),
+            });
+            payments.collect::<Vec<_>>()
         })
         .collect();
     payments.sort_by_key(|payment| payment.date);
@@ -106,12 +119,11 @@ pub fn upcoming_payments(plan: &Plan, from: Day, to: Day) -> Vec<UpcomingPayment
 // --- one item ----------------------------------------------------------------------------------------------------------
 
 /// Items paid from the account, each with all its versions, oldest first.
-fn items_on_account(plan: &Plan) -> Vec<Vec<&Row<BudgetItem>>> {
+fn items_on_account<'a>(plan: &Plan, items: &'a [Row<BudgetItem>]) -> Vec<Vec<&'a Row<BudgetItem>>> {
     let in_pot = |item: &BudgetItem| {
         item.pot.as_deref().is_some_and(|pot| plan.settings.reserve_pots.iter().any(|name| same_name(name, pot)))
     };
-    let mut entries: Vec<_> = plan
-        .items
+    let mut entries: Vec<_> = items
         .iter()
         .filter(|item| item.kind != ItemKind::Income && item.paid_by.is_none() && item.amount > Money::ZERO)
         .filter(|item| in_pot(item))
@@ -157,13 +169,15 @@ fn outflow(item: &BudgetItem) -> f64 {
 struct Bill {
     /// When the bank books it
     date: Day,
+    /// Still has to be paid
+    open: bool,
     outflow: f64,
     /// When the others pay their part, and how much
     others: Option<(Day, f64)>,
 }
 
 /// Bills that matter for the target: past ones the others may still have to pay for, and the open ones, oldest first.
-fn bills(versions: &[&Row<BudgetItem>], date: Day) -> Vec<Bill> {
+fn bills(plan: &Plan, versions: &[&Row<BudgetItem>], date: Day) -> Vec<Bill> {
     let last_change = versions.iter().filter_map(|version| version.valid_from).fold(date, Day::max);
     let end = last_change.add_months(12 * YEARS);
     let mut bills: Vec<Bill> = Vec::new();
@@ -173,14 +187,21 @@ fn bills(versions: &[&Row<BudgetItem>], date: Day) -> Vec<Bill> {
             if due > end && bills.last().is_some_and(|bill| bill.date >= last_change) {
                 break;
             }
-            let date = working_day(due);
+            let booked_on = working_day(due);
+            let open = match bill_state(plan, version, due, date) {
+                BillState::Booked => false,
+                // on a later day, it will have been paid
+                BillState::Open if date <= plan.today => true,
+                _ => booked_on >= date,
+            };
             let outflow = outflow(version);
             let others = outflow - version.amount.cents() / version.split_by;
-            let others = version
-                .others_pay_days_after
-                .filter(|_| others > 0.0)
-                .map(|days| (working_day(date.add_days(days.into())), others));
-            bills.push(Bill { date, outflow, others });
+            let others = version.others_pay_days_after.filter(|_| others > 0.0).map(|days| {
+                // the others pay after the bill, also if it is late
+                let paid_on = if open { booked_on.max(date) } else { booked_on };
+                (working_day(paid_on.add_days(days.into())), others)
+            });
+            bills.push(Bill { date: booked_on, open, outflow, others });
         }
     }
     bills
@@ -188,15 +209,15 @@ fn bills(versions: &[&Row<BudgetItem>], date: Day) -> Vec<Bill> {
 
 /// What has to be there for one item, unrounded and as shown. `None` if no bill is left.
 fn need(
+    bills: &[Bill],
     versions: &[&Row<BudgetItem>],
     current: &Row<BudgetItem>,
     date: Day,
     refill_day: i32,
     next_refill: Day,
 ) -> Option<(f64, ReserveItem)> {
-    let bills = bills(versions, date);
     let mut repayments: Vec<(Day, f64)> =
-        bills.iter().filter_map(|bill| bill.others.filter(|(day, _)| *day > date || bill.date >= date)).collect();
+        bills.iter().filter_map(|bill| bill.others.filter(|(day, _)| *day > date || bill.open)).collect();
     repayments.sort_by_key(|(day, _)| *day);
     let mut repayments = repayments.into_iter().peekable();
     let mut refills = refills(refill_day, date).peekable();
@@ -204,7 +225,7 @@ fn need(
     // running sums from bill to bill; `need` is kept apart because it stays small and therefore exact
     let (mut need, mut outflow, mut others, mut refills_before_due) = (0.0, 0.0, 0.0, 0);
     let mut most: Option<(f64, ReserveItem)> = None;
-    for bill in bills.iter().filter(|bill| bill.date >= date) {
+    for bill in bills.iter().filter(|bill| bill.open) {
         while let Some(refill) = refills.next_if(|refill| *refill <= bill.date) {
             if let Some(version) = version_on(versions, refill) {
                 need -= monthly_share(version);
@@ -225,6 +246,7 @@ fn need(
                 name: current.name.clone(),
                 target: Money::from_cents(target),
                 due: bill.date,
+                due_from_transactions: false,
                 outflow: Money::from_cents(outflow),
                 monthly_share: Money::from_cents(
                     version_on(versions, next_refill).map_or(0.0, |version| monthly_share(version)),
@@ -268,10 +290,15 @@ fn missing_settings(plan: &Plan) -> Vec<ReserveGap> {
     missing
 }
 
-fn missing_details(item: &Row<BudgetItem>) -> Vec<ReserveGap> {
+fn missing_details(plan: &Plan, item: &Row<BudgetItem>) -> Vec<ReserveGap> {
     let split = item.split_by > 1.0;
+    let ask_for_date = if plan.bookings.is_empty() {
+        "When is it due? (due_date)"
+    } else {
+        "When is it due? The transactions do not show it for certain (payee to find it there, or due_date)"
+    };
     [
-        (item.due_date.is_none(), "When is it due? (due_date)"),
+        (item.due_date.is_none(), ask_for_date),
         (split && item.debit.is_none(), "Does the full bill leave the account, or only my share? (debit)"),
         (
             split && item.debit == Some(Debit::Full) && item.others_pay_days_after.is_none(),
@@ -293,18 +320,33 @@ fn refills(refill_day: i32, after: Day) -> impl Iterator<Item = Day> {
 }
 
 /// The day itself, or the next one on which banks book: Monday to Friday except TARGET holidays.
-fn working_day(day: Day) -> Day {
+pub(super) fn working_day(day: Day) -> Day {
     let mut date = day.0;
-    while matches!(date.weekday(), Weekday::Sat | Weekday::Sun) || is_target_holiday(date) {
+    while !is_working_day(date) {
         date = date + Days::new(1);
     }
     Day(date)
 }
 
+/// The day itself, or the last one before it on which banks book.
+pub(super) fn working_day_before(day: Day) -> Day {
+    let mut date = day.0;
+    while !is_working_day(date) {
+        date = date - Days::new(1);
+    }
+    Day(date)
+}
+
+fn is_working_day(date: NaiveDate) -> bool {
+    !matches!(date.weekday(), Weekday::Sat | Weekday::Sun) && !is_target_holiday(date)
+}
+
 fn is_target_holiday(date: NaiveDate) -> bool {
     matches!((date.month(), date.day()), (1, 1) | (5, 1) | (12, 25) | (12, 26))
-        || easter_sunday(date.year())
-            .is_some_and(|easter| date == easter - Days::new(2) || date == easter + Days::new(1))
+        // Good Friday and Easter Monday
+        || matches!(date.month(), 3..=5)
+            && easter_sunday(date.year())
+                .is_some_and(|easter| date == easter - Days::new(2) || date == easter + Days::new(1))
 }
 
 /// Gregorian calendar, after Meeus, Jones and Butcher.

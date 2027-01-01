@@ -20,8 +20,10 @@ use serde_json::{
 };
 
 use super::{
+    bookings,
     inputs::*,
     model::*,
+    names::checked_iban,
     plan::*,
     types::*,
 };
@@ -51,8 +53,11 @@ pub fn load(connection: &mut SqliteConnection, today: Day) -> Result<Plan> {
     let positions = positions(connection)?;
     balances_from_positions(&mut accounts, &positions);
 
+    // also those of hidden accounts can show that a booking is a transfer
+    let mut bookings = bookings::load(connection, &accounts)?;
     accounts.retain(|account| !account.hidden);
     let visible: HashSet<i32> = accounts.iter().map(|account| account.id).collect();
+    bookings.retain(|booking| visible.contains(&booking.account_id));
 
     let mut goals = rows!(connection, goals, Goal, goals::id)?;
     goals.sort_by_key(|goal| (goal.kind, goal.position.unwrap_or(i32::MAX)));
@@ -83,6 +88,8 @@ pub fn load(connection: &mut SqliteConnection, today: Day) -> Result<Plan> {
         )?,
         evaluations: evaluations(connection)?,
         settings: settings(connection)?,
+        bookings,
+        found: Default::default(),
     })
 }
 
@@ -120,6 +127,7 @@ pub(super) fn accounts(connection: &mut SqliteConnection) -> Result<Vec<Row<Acco
         .select((
             bank_accounts::id,
             bank_accounts::name,
+            bank_accounts::iban,
             (
                 account_details::kind,
                 account_details::institution,
@@ -134,13 +142,13 @@ pub(super) fn accounts(connection: &mut SqliteConnection) -> Result<Vec<Row<Acco
                 .nullable(),
         ))
         .order(bank_accounts::id)
-        .load::<(i32, String, Option<Details>)>(connection)
+        .load::<(i32, String, Option<String>, Option<Details>)>(connection)
         .map_err(text)?;
 
     Ok(found
         .into_iter()
-        .map(|(id, name, details)| {
-            let mut account = Account { name, ..Default::default() };
+        .map(|(id, name, iban, details)| {
+            let mut account = Account { name, iban, ..Default::default() };
             if let Some(details) = details {
                 (
                     account.kind,
@@ -426,7 +434,7 @@ pub fn set_budget_item(
             return Ok(Saved { id: save_row!(connection, budget_items, None::<i32>, &item)? });
         };
 
-        // name and place are those of the item, not of one version
+        // name, place and payee are those of the item, not of one version
         let moved = item.name != current.name || item.sort_order != current.sort_order;
         let (before, after) = match (versions_before(&all, current), versions_after(&all, current)) {
             (Ok(before), Ok(after)) => (before, after),
@@ -479,6 +487,7 @@ pub fn set_budget_item(
         for mut version in others {
             version.data.name.clone_from(&item.name);
             version.data.sort_order = item.sort_order;
+            version.data.payee.clone_from(&item.payee);
             save_row!(connection, budget_items, Some(version.id), &version.data)?;
         }
         Ok(Saved { id: save_row!(connection, budget_items, id, &item)? })
@@ -618,6 +627,19 @@ pub(super) fn account_id(connection: &mut SqliteConnection, name: &str) -> Resul
     }
 }
 
+/// Id and name of an account by either of them, also if it is hidden.
+pub(super) fn account_called(connection: &mut SqliteConnection, called: &NameOrId) -> Result<(i32, String)> {
+    let id = match account_id(connection, &called.0)? {
+        Some(id) => Some(id),
+        None => called.0.trim().parse().ok(),
+    };
+    let found = id.map(|id| {
+        let account = bank_accounts::table.find(id).filter(bank_accounts::deleted_at.is_null());
+        account.select((bank_accounts::id, bank_accounts::name)).first(connection).optional().map_err(text)
+    });
+    found.transpose()?.flatten().ok_or_else(|| format!("there is no account '{called}', create it with set_account"))
+}
+
 pub(super) fn known_account(connection: &mut SqliteConnection, name: &str) -> Result<i32> {
     account_id(connection, name)?.ok_or_else(|| format!("there is no account named '{name}'"))
 }
@@ -638,7 +660,11 @@ pub fn set_account(
         let balances: Vec<Balance> = parse(balances, "balances")?;
         let all = accounts(connection)?;
         let current = find(&all, id, "accounts")?;
-        let account: Account = patch(current.map(|row| &row.data), changes, "account")?;
+        let removes_iban = changes.get("iban").is_some_and(Value::is_null);
+        let mut account: Account = patch(current.map(|row| &row.data), changes, "account")?;
+        if account.iban.as_ref() != current.and_then(|row| row.iban.as_ref()) {
+            account.iban = account.iban.map(|iban| own_iban(&all, id, &iban)).transpose()?;
+        }
         check_loan(&account, account.balances.iter().chain(&balances))?;
         if let Some(old) = current.filter(|old| old.name != account.name) {
             if all.iter().any(|other| other.id != old.id && same_name(&other.name, &account.name)) {
@@ -650,6 +676,9 @@ pub fn set_account(
             }
         }
         let id = save_account(connection, id, &account)?;
+        if removes_iban {
+            diesel::update(bank_accounts::table.find(id)).set(bank_accounts::iban.eq(None::<String>)).execute(connection)?;
+        }
         for balance in &balances {
             save_balance(connection, id, balance)?;
         }
@@ -658,7 +687,17 @@ pub fn set_account(
     .map_err(|failure| failure.0)
 }
 
-/// Writes name and details, not the balances.
+/// A typing error would hide every transfer to the account, and two accounts cannot have the same IBAN.
+fn own_iban(all: &[Row<Account>], id: Option<i32>, iban: &str) -> Result<String> {
+    let iban = checked_iban(iban).ok_or("this is not a valid IBAN, please check it")?;
+    let same = |other: &&Row<Account>| other.iban.as_deref().and_then(checked_iban).as_ref() == Some(&iban);
+    match all.iter().filter(|other| Some(other.id) != id).find(same) {
+        Some(other) => Err(format!("this is already the IBAN of '{}'", other.name)),
+        None => Ok(iban),
+    }
+}
+
+/// Writes name and details, not the balances. An IBAN that is not given stays.
 pub(super) fn save_account(connection: &mut SqliteConnection, id: Option<i32>, account: &Account) -> Result<i32> {
     let name = account.name.trim();
     if name.is_empty() {
@@ -675,6 +714,12 @@ pub(super) fn save_account(connection: &mut SqliteConnection, id: Option<i32>, a
             .get_result(connection),
     }
     .map_err(text)?;
+    if let Some(iban) = &account.iban {
+        diesel::update(bank_accounts::table.find(id))
+            .set(bank_accounts::iban.eq(iban))
+            .execute(connection)
+            .map_err(text)?;
+    }
     diesel::replace_into(account_details::table)
         .values((
             account_details::bank_account_id.eq(id),
@@ -964,6 +1009,9 @@ pub fn forget_account(connection: &mut SqliteConnection, account_id: i32) -> Que
     diesel::update(pots::table.filter(pots::bank_account_id.eq(account_id)))
         .set(pots::bank_account_id.eq(None::<i32>))
         .execute(connection)?;
+    let left = transactions::table.filter(transactions::bank_account_id.ne(account_id)).select(transactions::id);
+    diesel::delete(transaction_details::table.filter(transaction_details::transaction_id.ne_all(left)))
+        .execute(connection)?;
     Ok(())
 }
 
@@ -996,6 +1044,7 @@ mod tests {
     use crate::{
         database::test_connection,
         planning::{
+            budget,
             import::*,
             tools::run,
         },
@@ -1436,5 +1485,124 @@ mod tests {
         assert!(plan.positions.iter().all(|position| position.account_id != depot));
         assert!(plan.pots.iter().all(|pot| pot.account.as_deref() != Some("Depot")));
         assert!(plan.account(depot).unwrap().balances.is_empty());
+    }
+
+    // --- what comes from transactions ---
+
+    /// The demo plan without due dates and with transactions for two of its items: a monthly and a yearly one.
+    fn with_transactions() -> SqliteConnection {
+        let mut plan = demo();
+        for item in plan["budget_items"].as_array_mut().unwrap() {
+            item.as_object_mut().unwrap().remove("due_date");
+        }
+        let mut connection = test_connection();
+        run(&mut connection, "import_plan", json!({ "plan": plan })).unwrap();
+        let mut rows: Vec<Value> = (1..=12)
+            .map(|month| json!({ "date": format!("2026-{month:02}-07"), "amount": -14.99, "counterparty": "Mobile phone Ltd" }))
+            .collect();
+        rows.push(json!({ "date": "2026-06-11", "amount": -99.99, "counterparty": "Cloud storage Inc" }));
+        rows.push(json!({ "date": "2026-12-20", "amount": -3.2, "counterparty": "Bakery" }));
+        let input = json!({ "account": "Main account", "transactions": rows });
+        run(&mut connection, "import_transactions", input).unwrap();
+        connection
+    }
+
+    fn item_called(plan: &Plan, name: &str) -> Row<BudgetItem> {
+        plan.items.iter().find(|item| item.name == name).unwrap().clone()
+    }
+
+    #[test]
+    fn what_comes_from_transactions_is_never_stored_or_exported() {
+        let mut connection = with_transactions();
+        let today = day("2026-12-21");
+        let export = |connection: &mut SqliteConnection| export_plan(connection, today, Default::default()).unwrap();
+        let before = export(&mut connection);
+
+        // it is used ...
+        let plan = load(&mut connection, today).unwrap();
+        let (phone, cloud) = (item_called(&plan, "Mobile phone"), item_called(&plan, "Cloud storage"));
+        let budget = serde_json::to_value(budget::budget(&plan, today.month())).unwrap().to_string();
+        assert!(budget.contains("Mobile phone Ltd") && budget.contains("2027-01-07"), "{budget}");
+        let costs = budget::yearly_costs(&plan, today.month());
+        let cloud_bill = costs.bills.iter().find(|bill| bill.id == cloud.id).unwrap();
+        assert_eq!((cloud_bill.next_due, cloud_bill.due_from_transactions), (Some(day("2027-06-11")), true));
+        assert!(!costs.due_date_unknown.contains(&cloud.name));
+
+        // ... but it is not in the items, not even after they were changed
+        assert_eq!((phone.due_date, cloud.due_date), (None, None));
+        run(&mut connection, "set_budget_item", json!({ "id": phone.id, "amount": 15.99 })).unwrap();
+        run(&mut connection, "set_budget_item", json!({ "id": phone.id, "amount": 16.99, "change_from": "2027-01-01" })).unwrap();
+        let changed = load(&mut connection, today).unwrap();
+        let versions: Vec<_> = changed.items.iter().filter(|item| item.name == "Mobile phone").collect();
+        assert_eq!(versions.iter().map(|item| (item.due_date, item.payee.clone())).collect::<Vec<_>>(), vec![(None, None); 2]);
+        assert_eq!(budget::budget(&changed, today.month()).totals.expenses, {
+            let without = Plan { bookings: Vec::new(), found: Default::default(), ..changed.clone() };
+            budget::budget(&without, today.month()).totals.expenses
+        });
+
+        // and a round trip changes nothing
+        let mut connection = with_transactions();
+        run(&mut connection, "import_plan", json!({ "plan": before })).unwrap();
+        assert_eq!(export(&mut connection), before);
+        let mut empty = test_connection();
+        run(&mut empty, "import_plan", json!({ "plan": before })).unwrap();
+        assert_eq!(export(&mut empty), before);
+    }
+
+    #[test]
+    fn all_versions_have_the_same_payee() {
+        let mut connection = with_transactions();
+        let phone = item_called(&load(&mut connection, Day::today()).unwrap(), "Mobile phone");
+        let change = json!({ "id": phone.id, "amount": 20, "change_from": "2027-02-01" });
+        let id = run(&mut connection, "set_budget_item", change).unwrap()["id"].clone();
+        let payees = |connection: &mut SqliteConnection| {
+            let plan = load(connection, Day::today()).unwrap();
+            let versions = plan.items.iter().filter(|item| item.name == "Mobile phone");
+            versions.map(|item| item.payee.clone()).collect::<Vec<_>>()
+        };
+        run(&mut connection, "set_budget_item", json!({ "id": id, "payee": "Mobile phone Ltd; Telecom" })).unwrap();
+        assert_eq!(payees(&mut connection), vec![Some("Mobile phone Ltd; Telecom".to_string()); 2]);
+        assert!(run(&mut connection, "set_budget_item", json!({ "id": id, "payee": " - " })).is_err());
+        run(&mut connection, "set_budget_item", json!({ "id": phone.id, "payee": null })).unwrap();
+        assert_eq!(payees(&mut connection), [None, None]);
+    }
+
+    #[test]
+    fn an_account_has_its_own_iban() {
+        let mut connection = imported();
+        let iban = |connection: &mut SqliteConnection, name: &str| {
+            load(connection, Day::today()).unwrap().account_named(name).unwrap().iban.clone()
+        };
+        let mut set = |input: Value| run(&mut connection, "set_account", input);
+        set(json!({ "name": "Main account", "iban": "de09 0000 0000 0000 0000 01" })).unwrap();
+        // a typing error, and the IBAN of another account
+        assert!(set(json!({ "name": "Main account", "iban": "DE10 0000 0000 0000 0000 01" })).is_err());
+        let taken = set(json!({ "name": "Bills account", "iban": "DE09000000000000000001" })).unwrap_err();
+        assert!(taken.contains("Main account"), "{taken}");
+        set(json!({ "name": "Main account", "note": "x" })).unwrap();
+        // a plan without IBANs does not remove it
+        run(&mut connection, "import_plan", json!({ "plan": demo() })).unwrap();
+        assert_eq!(iban(&mut connection, "Main account").as_deref(), Some("DE09000000000000000001"));
+        let mut exported = |with_ibans: bool| {
+            run(&mut connection, "export_plan", json!({ "with_ibans": with_ibans })).unwrap().to_string()
+        };
+        assert!(!exported(false).contains("DE0900000") && exported(true).contains("DE0900000"));
+        run(&mut connection, "set_account", json!({ "name": "Main account", "iban": null })).unwrap();
+        assert_eq!(iban(&mut connection, "Main account"), None);
+    }
+
+    #[test]
+    fn details_of_transactions_go_with_their_account() {
+        let mut connection = imported();
+        for name in ["Main account", "Bills account"] {
+            let rows = json!([{ "date": "2026-12-01", "amount": -5, "own_transfer": true }]);
+            run(&mut connection, "import_transactions", json!({ "account": name, "transactions": rows })).unwrap();
+        }
+        let main = known_account(&mut connection, "Main account").unwrap();
+        // the way the app deletes an account
+        diesel::delete(transactions::table.filter(transactions::bank_account_id.eq(main))).execute(&mut connection).unwrap();
+        forget_account(&mut connection, main).unwrap();
+        let left: i64 = transaction_details::table.count().get_result(&mut connection).unwrap();
+        assert_eq!(left, 1);
     }
 }

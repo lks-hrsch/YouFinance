@@ -175,6 +175,46 @@ impl FromSql<BigInt, Sqlite> for Money {
     }
 }
 
+/// What an entry is called, or its id. A number is taken as well.
+#[typeshare(serialized_as = "String")]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct NameOrId(pub String);
+
+impl fmt::Display for NameOrId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.0.trim())
+    }
+}
+
+impl<'de> Deserialize<'de> for NameOrId {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(untagged, expecting = "expected a name or an id")]
+        enum Given {
+            Name(String),
+            Id(i32),
+        }
+        Ok(match Given::deserialize(deserializer)? {
+            Given::Name(name) => NameOrId(name),
+            Given::Id(id) => NameOrId(id.to_string()),
+        })
+    }
+}
+
+impl JsonSchema for NameOrId {
+    fn inline_schema() -> bool {
+        true
+    }
+
+    fn schema_name() -> Cow<'static, str> {
+        "NameOrId".into()
+    }
+
+    fn json_schema(_: &mut SchemaGenerator) -> Schema {
+        json_schema!({ "type": ["string", "integer"] })
+    }
+}
+
 /// A date as YYYY-MM-DD.
 #[typeshare(serialized_as = "String")]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, AsExpression, FromSqlRow)]
@@ -362,6 +402,31 @@ macro_rules! text_column {
 }
 
 text_column!(ItemKind, CostType, Debit, AccountKind, SecurityKind, GoalKind, Metric);
+
+/// Whether a recurring payment still comes, judged by the last day for which its account has transactions.
+#[typeshare]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StreamStatus {
+    Active,
+    /// Expected, but not booked
+    Late,
+    /// Did not come several times
+    Ended,
+}
+
+/// How a budget item found its transactions.
+#[typeshare]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MatchedBy {
+    /// Its payee, which was set
+    Payee,
+    /// Its name is in the counterparty or the text, or a saving goes to the account of its pot
+    Name,
+    /// Same amount and rhythm, and nothing else fits
+    Amount,
+}
 
 #[typeshare]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema, AsExpression, FromSqlRow)]

@@ -24,6 +24,7 @@ import type {
   ImportHoldingsInput,
   ImportPlanInput,
   ImportSummary,
+  ImportTransactionsInput,
   LoansView,
   MonthInput,
   NoInput,
@@ -31,6 +32,8 @@ import type {
   PositionsView,
   Pot,
   PotsView,
+  RecurringInput,
+  RecurringView,
   ReserveView,
   Saved,
   SetBalanceInput,
@@ -38,6 +41,9 @@ import type {
   Settings,
   TaxAllowance,
   TaxesView,
+  TransactionsInput,
+  TransactionsSummary,
+  TransactionsView,
   TransfersView,
   WealthView,
   YearInput,
@@ -65,10 +71,12 @@ interface Tools {
   goals: [NoInput, GoalsView];
   import_fund_holdings: [ImportHoldingsInput, HoldingsSummary];
   import_plan: [Partial<ImportPlanInput>, ImportSummary];
+  import_transactions: [ImportTransactionsInput, TransactionsSummary];
   loans: [NoInput, LoansView];
   overview: [MonthInput, OverviewView];
   positions: [NoInput, PositionsView];
   pots: [NoInput, PotsView];
+  recurring_payments: [Partial<RecurringInput>, RecurringView];
   reserve_target: [DayInput, ReserveView];
   set_account: [Changes<Account> & WithId, Saved];
   set_asset: [Changes<Asset> & WithId, Saved];
@@ -88,6 +96,7 @@ interface Tools {
   ];
   settings: [NoInput, Settings];
   taxes: [YearInput, TaxesView];
+  transactions: [Partial<TransactionsInput>, TransactionsView];
   transfers: [MonthInput, TransfersView];
   wealth: [DayInput, WealthView];
   yearly_costs: [MonthInput, YearlyCostsView];

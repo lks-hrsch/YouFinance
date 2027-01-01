@@ -294,7 +294,7 @@ pub fn export_plan(connection: &mut SqliteConnection, today: Day, input: ExportP
         ),
         settings: Some(plan.settings),
         // balances that come from transactions or positions are derived, not entered
-        accounts: Some(accounts.iter().map(|account| entered(&account.data)).collect()),
+        accounts: Some(accounts.iter().map(|account| entered(&account.data, input.with_ibans)).collect()),
         pots: Some(entries(plan.pots)),
         budget_items: Some(entries(plan.items)),
         assets: Some(entries(plan.assets)),
@@ -320,8 +320,9 @@ fn entries<T>(rows: Vec<Row<T>>) -> Vec<T> {
     rows.into_iter().map(|row| row.data).collect()
 }
 
-fn entered(account: &Account) -> Account {
+fn entered(account: &Account, with_iban: bool) -> Account {
     let mut account = account.clone();
+    account.iban = account.iban.filter(|_| with_iban);
     account.balances.retain(|balance| !matches!(balance.source.as_str(), "transactions" | "positions"));
     account
 }

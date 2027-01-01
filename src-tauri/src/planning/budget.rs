@@ -3,6 +3,7 @@
 use chrono::Months;
 
 use super::{
+    matching::*,
     model::*,
     plan::*,
     types::*,
@@ -17,6 +18,12 @@ pub fn active(plan: &Plan, month: Month) -> impl Iterator<Item = &Row<BudgetItem
     plan.items.iter().filter(move |item| {
         item.valid_from.is_none_or(|from| from <= month.last()) && item.valid_to.is_none_or(|to| to >= month.first())
     })
+}
+
+pub fn active_on(plan: &Plan, day: Day) -> impl Iterator<Item = &Row<BudgetItem>> {
+    plan.items
+        .iter()
+        .filter(move |item| item.valid_from.is_none_or(|from| from <= day) && item.valid_to.is_none_or(|to| day <= to))
 }
 
 /// My share per month in cents, not rounded. Nothing if somebody else pays.
@@ -48,9 +55,11 @@ pub fn due_dates(item: &BudgetItem, from: Day) -> impl Iterator<Item = Day> {
     })
 }
 
-/// Also if the amount changes before: then it is a bill of the version that follows.
-fn next_due(plan: &Plan, item: &BudgetItem) -> Option<Day> {
-    due_dates(item, plan.today).next().or_else(|| {
+/// The next one that is not booked yet. Also if the amount changes before: then it is a bill of the version that follows.
+fn next_due(plan: &Plan, item: &Row<BudgetItem>) -> Option<Day> {
+    let item = &completed(plan, item);
+    let is_open = |due: &Day| bill_state(plan, item, *due, plan.today) != BillState::Booked;
+    due_dates(item, plan.today).find(is_open).or_else(|| {
         let start = item.valid_to?.add_days(1);
         let next = plan.items.iter().find(|next| next.valid_from == Some(start) && same_name(&next.name, &item.name))?;
         next_due(plan, next)
@@ -141,6 +150,7 @@ fn line(plan: &Plan, item: &Row<BudgetItem>) -> BudgetLine {
         monthly_total: Money::from_cents(monthly_total(item)),
         yearly_share: Money::from_cents(monthly_share(item) * 12.0),
         next_due: next_due(plan, item),
+        booked: booked(plan, item),
     }
 }
 
@@ -300,9 +310,11 @@ fn pot_transfer(plan: &Plan, pot: Option<Pot>, items: &[&Row<BudgetItem>], portf
 // --- yearly costs ------------------------------------------------------------------------------------------------------
 
 pub fn yearly_costs(plan: &Plan, month: Month) -> YearlyCostsView {
-    let items: Vec<_> = active(plan, month)
+    let completed: Vec<_> = active(plan, month)
         .filter(|item| item.kind != ItemKind::Income && item.interval_months > 1 && item.paid_by.is_none())
+        .map(|item| completed(plan, item))
         .collect();
+    let items: Vec<_> = completed.iter().collect();
     let (budgets, bills): (Vec<_>, Vec<_>) =
         items.iter().copied().partition(|item| item.cost_type == Some(CostType::Variable));
     let costs = |items: &[&Row<BudgetItem>]| items.iter().map(|item| yearly_cost(plan, item, month)).collect();
@@ -341,6 +353,7 @@ fn yearly_cost(plan: &Plan, item: &Row<BudgetItem>, month: Month) -> YearlyCost 
         monthly_reserve: Money::from_cents(monthly_share(item)),
         due_months: due_months(item, month.year()),
         next_due: next_due(plan, item),
+        due_from_transactions: is_due_by_bookings(plan, item.id),
         pot: item.pot.clone(),
     }
 }

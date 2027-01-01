@@ -11,6 +11,9 @@ export type Money = number;
 /** A calendar month as YYYY-MM. Holds the first day. */
 export type Month = string;
 
+/** What an entry is called, or its id. A number is taken as well. */
+export type NameOrId = string;
+
 export enum AccountKind {
 	Checking = "checking",
 	Savings = "savings",
@@ -36,6 +39,8 @@ export interface Account {
 	kind?: AccountKind;
 	/** Bank or broker */
 	institution?: string;
+	/** Helps to recognise transfers between my own accounts */
+	iban?: string;
 	/** The balance belongs to the emergency fund */
 	emergency_fund?: boolean;
 	/** Joint account: shown, but never counted as mine */
@@ -51,6 +56,13 @@ export interface Account {
 	note?: string;
 	/** Oldest first */
 	balances?: Balance[];
+}
+
+/** First and last day with transactions of an account. Nothing is known about the days outside. */
+export interface AccountBookings {
+	account: string;
+	first: Day;
+	last: Day;
 }
 
 export interface AccountView {
@@ -136,6 +148,63 @@ export interface BankConnectionInfo {
 export interface BankInfo {
 	id: string;
 	name: string;
+}
+
+/** How a budget item found its transactions. */
+export enum MatchedBy {
+	/** Its payee, which was set */
+	Payee = "payee",
+	/** Its name is in the counterparty or the text, or a saving goes to the account of its pot */
+	Name = "name",
+	/** Same amount and rhythm, and nothing else fits */
+	Amount = "amount",
+}
+
+/** What leaves my account when costs are split: the full bill or only my share. */
+export enum Debit {
+	Full = "full",
+	Share = "share",
+}
+
+/** Transactions found for a budget item, and what follows from them. */
+export interface Booked {
+	/** As the bank names it */
+	payee: string;
+	account: string;
+	matched_by: MatchedBy;
+	/** The due date that is used, because none is entered */
+	due_date?: Day;
+	/** Split costs: what the transactions show, because it is not entered */
+	debit?: Debit;
+	/** Last transaction */
+	last: Day;
+	/** Its amount, without sign */
+	amount: Money;
+	/** The amount is different most of the time */
+	varies: boolean;
+	/** Amount before the last price change */
+	amount_before?: Money;
+	/** First transaction with the amount of today */
+	changed_on?: Day;
+	/** What the plan expects on the account, if something else is booked */
+	planned_amount?: Money;
+	/** It was expected on this day and did not come */
+	missing_since?: Day;
+	/** It did not come several times */
+	ended: boolean;
+	/** Ids of the transactions, newest first, at most 24 */
+	transactions: number[];
+}
+
+/** Sums of transactions in euros. */
+export interface BookingTotals {
+	/** Also those in other currencies */
+	count: number;
+	money_in: Money;
+	/** Without sign */
+	money_out: Money;
+	/** In minus out */
+	net: Money;
 }
 
 export enum BreakdownBy {
@@ -239,12 +308,6 @@ export enum CostType {
 	Variable = "variable",
 }
 
-/** What leaves my account when costs are split: the full bill or only my share. */
-export enum Debit {
-	Full = "full",
-	Share = "share",
-}
-
 /** One line of the budget. */
 export interface BudgetItem {
 	name: string;
@@ -259,8 +322,16 @@ export interface BudgetItem {
 	amount: Money;
 	/** 1 = monthly, 3 = quarterly, 12 = yearly */
 	interval_months: number;
-	/** Any known due date; it repeats every interval */
+	/**
+	 * Any known due date; it repeats every interval. Leave it out if the payments can be seen in the transactions: then
+	 * it comes from there
+	 */
 	due_date?: Day;
+	/**
+	 * What identifies the transactions of this item if its name does not: the counterparty, its IBAN or words of the
+	 * text. All words have to occur; a semicolon separates alternatives
+	 */
+	payee?: string;
 	/** Number of people sharing the costs; my share is the amount divided by it */
 	split_by: number;
 	shared_with?: string;
@@ -282,6 +353,12 @@ export interface BudgetItem {
 	note?: string;
 }
 
+export interface BudgetItemMatch {
+	id: number;
+	name: string;
+	matched_by: MatchedBy;
+}
+
 export interface BudgetLine {
 	id: number;
 	item: BudgetItem;
@@ -291,7 +368,10 @@ export interface BudgetLine {
 	monthly_total: Money;
 	/** My share per year */
 	yearly_share: Money;
+	/** From the due date entered, or else from the transactions */
 	next_due?: Day;
+	/** What the transactions say about the item. It is not part of the plan and not stored */
+	booked?: Booked;
 }
 
 /** Expenses of one cost type, essential or extra. */
@@ -350,6 +430,17 @@ export interface CalendarMonth {
 	bills: Slice[];
 }
 
+export interface Candidate {
+	payee: string;
+	account: string;
+	amount: Money;
+	/** Missing: booked only once so far */
+	interval_months?: number;
+	last: Day;
+	reason: string;
+	transactions: number[];
+}
+
 export enum ChartKind {
 	/** Expenses by area */
 	Expenses = "expenses",
@@ -399,6 +490,13 @@ export interface CoverageStep {
 	amount: Money;
 	/** At most 1 */
 	filled: number;
+}
+
+export interface CurrencyTotal {
+	currency: string;
+	/** In this currency */
+	money_in: Money;
+	money_out: Money;
 }
 
 export interface DayInput {
@@ -467,6 +565,8 @@ export interface ExportPlanInput {
 	path?: string;
 	/** Include the holdings of all funds */
 	with_holdings: boolean;
+	/** Include the IBANs of the accounts. Importing a plan without them keeps those that are known */
+	with_ibans: boolean;
 }
 
 export interface FirePoint {
@@ -645,6 +745,41 @@ export interface ImportSummary {
 	imported: ImportCount[];
 }
 
+/** One transaction to import. */
+export interface NewBooking {
+	/** Booking day */
+	date: Day;
+	/** Negative if money leaves the account */
+	amount: Money;
+	/** Default: EUR */
+	currency?: string;
+	/** Who was paid, or who paid. For a card payment the shop, if it is known */
+	counterparty?: string;
+	counterparty_iban?: string;
+	/** Booking text and purpose */
+	text?: string;
+	mandate_reference?: string;
+	value_date?: Day;
+	/** Balance of the account after this transaction */
+	balance_after?: Money;
+	/**
+	 * Whether this is a transfer between my own accounts. Leave it out if it is not known: then the other transactions
+	 * decide
+	 */
+	own_transfer?: boolean;
+}
+
+export interface ImportTransactionsInput {
+	/** Name or id of the account. It has to exist, see set_account */
+	account: NameOrId;
+	/** Path of a bank statement on this computer: CSV (German bank export with "IBAN Auftragskonto") or MT940 */
+	path?: string;
+	/** Or the file itself, base64 encoded */
+	content_base64?: string;
+	/** Or the transactions themselves */
+	transactions?: NewBooking[];
+}
+
 export interface LoanPoint {
 	month: Month;
 	remaining: Money;
@@ -734,6 +869,18 @@ export interface NewTransactionProvider {
 export interface NoInput {
 }
 
+/** A budget item whose transactions are not known for certain. */
+export interface OpenItem {
+	id: number;
+	name: string;
+	/** As planned, before splitting */
+	amount: Money;
+	interval_months: number;
+	problem: string;
+	/** Best first. If one is right, set_budget_item with its payee makes the connection */
+	candidates: Candidate[];
+}
+
 export interface OutdatedBalance {
 	account_id: number;
 	name: string;
@@ -762,8 +909,13 @@ export interface ReserveItem {
 	name: string;
 	/** What has to be there today for this item */
 	target: Money;
-	/** The due date that decides the target, moved to the next bank working day */
+	/**
+	 * The due date that decides the target, moved to the next bank working day. In the past: the bill is late, but not
+	 * booked yet
+	 */
 	due: Day;
+	/** The due date is not entered, it comes from the transactions */
+	due_from_transactions: boolean;
 	/** All bills from today up to and including that date */
 	outflow: Money;
 	/** What the next refill brings for this item */
@@ -795,8 +947,10 @@ export interface ReserveView {
 export interface UpcomingPayment {
 	id: number;
 	name: string;
-	/** As entered; banks book on the next working day */
+	/** Banks book on the next working day */
 	date: Day;
+	/** The due date is not entered, it comes from the transactions */
+	due_from_transactions: boolean;
 	/** What leaves my account */
 	amount: Money;
 }
@@ -893,6 +1047,12 @@ export interface PositionsView {
 	positions: PositionView[];
 }
 
+export interface PossibleItem {
+	id: number;
+	name: string;
+	reason: string;
+}
+
 /** A sub-account that is filled every month, e.g. for repairs or the pet. */
 export interface Pot {
 	/** As used in the `pot` field of budget items */
@@ -953,6 +1113,86 @@ export interface Ratio {
 	limit?: number;
 	/** Missing if there is no limit or nothing to compare with */
 	ok?: boolean;
+}
+
+export enum Direction {
+	/** Money that came in */
+	In = "in",
+	/** Money that was paid */
+	Out = "out",
+}
+
+export interface RecurringInput {
+	/** Name or id of the account. Default: all */
+	account?: NameOrId;
+	direction?: Direction;
+	/** Only if payee or budget item contain this */
+	search?: string;
+	/** Only what has no item in the budget yet */
+	not_in_plan: boolean;
+	/** Also payments that stopped */
+	include_ended: boolean;
+}
+
+/** Whether a recurring payment still comes, judged by the last day for which its account has transactions. */
+export enum StreamStatus {
+	Active = "active",
+	/** Expected, but not booked */
+	Late = "late",
+	/** Did not come several times */
+	Ended = "ended",
+}
+
+/** A payment that comes back, found in the transactions. */
+export interface RecurringPayment {
+	payee: string;
+	account: string;
+	direction: Direction;
+	/** 1 = monthly, 3 = quarterly, 12 = yearly */
+	interval_months: number;
+	/** Day of the month on which it is due, 31 = the last one. Banks book on a working day */
+	day: number;
+	currency: string;
+	/** Last amount, without sign */
+	amount: Money;
+	/** The amount is different most of the time */
+	varies: boolean;
+	/** What to expect next: the last amount, or the average of a year if it varies */
+	usual_amount: Money;
+	amount_before?: Money;
+	/** First transaction after the last price change */
+	changed_on?: Day;
+	per_month: Money;
+	per_year: Money;
+	first: Day;
+	last: Day;
+	count: number;
+	status: StreamStatus;
+	next_expected?: Day;
+	/** It was expected on this day and did not come */
+	missing_since?: Day;
+	own_transfer: boolean;
+	other_account?: string;
+	budget_item?: BudgetItemMatch;
+	/** Items without transactions it could belong to */
+	possible_items: PossibleItem[];
+	/** Ids of the transactions, newest first, at most 24 */
+	transactions: number[];
+}
+
+export interface RecurringView {
+	/** Booked last first */
+	payments: RecurringPayment[];
+	/** Of the payments listed that did not end, without own transfers, in euros */
+	out_per_month: Money;
+	in_per_month: Money;
+	/** Items in force for which no transactions were found */
+	items_without_transactions: OpenItem[];
+	/**
+	 * A rhythm needs three transactions, or two that are half a year or a year apart. What was booked less often since the
+	 * first day is not listed
+	 */
+	known_days: AccountBookings[];
 }
 
 /** The entry that was written. */
@@ -1049,6 +1289,32 @@ export interface Transaction {
 	deleted_at?: string;
 }
 
+export interface TransactionEntry {
+	id: number;
+	date: Day;
+	account: string;
+	/** Negative: money left the account. In `currency` */
+	amount: Money;
+	currency: string;
+	counterparty?: string;
+	/** Only with show_ibans */
+	iban?: string;
+	text: string;
+	/** Only with show_ibans */
+	mandate_reference?: string;
+	/** Between two of my accounts: neither income nor spending */
+	own_transfer: boolean;
+	other_account?: string;
+	/** Name of the budget item it belongs to */
+	budget_item?: string;
+}
+
+export interface TransactionGroup {
+	/** Month as YYYY-MM, counterparty, or budget item */
+	label: string;
+	total: BookingTotals;
+}
+
 export interface TransactionProvider {
 	transaction_id: number;
 	provider_id: number;
@@ -1066,6 +1332,71 @@ export interface TransactionTag {
 export interface TransactionWithProviders {
 	transaction: Transaction;
 	providers: string[];
+}
+
+export enum TransactionGroupBy {
+	Month = "month",
+	/** Names of the same payee that differ a little are one group */
+	Counterparty = "counterparty",
+	BudgetItem = "budget_item",
+}
+
+export interface TransactionsInput {
+	/** Name or id of the account. Default: all except joint accounts */
+	account?: NameOrId;
+	/** First day */
+	from?: Day;
+	/** Last day */
+	to?: Day;
+	/** Only if counterparty or text contain this, in any case */
+	search?: string;
+	direction?: Direction;
+	/** Without sign, for both directions */
+	min_amount?: Money;
+	/** Without sign, for both directions */
+	max_amount?: Money;
+	/**
+	 * Also transfers between my own accounts. They are neither income nor spending, so by default they are left out of the
+	 * list and the sums, and only added up in own_transfers_left_out
+	 */
+	include_transfers: boolean;
+	/** Only the transactions that belong to this item of the budget, by name or id */
+	budget_item?: NameOrId;
+	/** Add up per month, counterparty or budget item */
+	group_by?: TransactionGroupBy;
+	/** Newest transactions to list, default 50, at most 1000; with group_by the default is 0. The sums always cover all */
+	limit?: number;
+	/** Show full IBANs */
+	show_ibans: boolean;
+}
+
+/** What an import of transactions did. */
+export interface TransactionsSummary {
+	account: string;
+	read: number;
+	added: number;
+	/** Known before, by account, day, amount and currency */
+	already_there: number;
+	/** Known ones for which own_transfer was changed */
+	updated: number;
+	first?: Day;
+	last?: Day;
+	warnings: string[];
+}
+
+export interface TransactionsView {
+	/** All that match, not only those listed */
+	total: BookingTotals;
+	/** Not in the total, because amounts are not converted */
+	other_currencies: CurrencyTotal[];
+	/** Transfers between my own accounts that match and are neither listed nor in the total */
+	own_transfers_left_out?: BookingTotals;
+	groups: TransactionGroup[];
+	/** Groups beyond the 100 largest */
+	more_groups: number;
+	/** Newest first */
+	transactions: TransactionEntry[];
+	known_days: AccountBookings[];
 }
 
 export interface TransferGroup {
@@ -1135,6 +1466,8 @@ export interface YearlyCost {
 	/** 1 = January; empty if the due date is unknown */
 	due_months: number[];
 	next_due?: Day;
+	/** The due date is not entered, it comes from the transactions */
+	due_from_transactions: boolean;
 	pot?: string;
 }
 

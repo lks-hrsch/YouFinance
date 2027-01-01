@@ -15,7 +15,10 @@ use serde::{
 use serde_with::skip_serializing_none;
 use typeshare::typeshare;
 
-use super::types::*;
+use super::{
+    names::payee_rules,
+    types::*,
+};
 use crate::schema::*;
 
 /// An entry with its database id.
@@ -84,8 +87,12 @@ pub struct BudgetItem {
     /// 1 = monthly, 3 = quarterly, 12 = yearly
     #[serde(default = "one")]
     pub interval_months: i32,
-    /// Any known due date; it repeats every interval
+    /// Any known due date; it repeats every interval. Leave it out if the payments can be seen in the transactions: then
+    /// it comes from there
     pub due_date: Option<Day>,
+    /// What identifies the transactions of this item if its name does not: the counterparty, its IBAN or words of the
+    /// text. All words have to occur; a semicolon separates alternatives
+    pub payee: Option<String>,
     /// Number of people sharing the costs; my share is the amount divided by it
     #[serde(default = "undivided")]
     pub split_by: f64,
@@ -121,6 +128,7 @@ impl Default for BudgetItem {
             amount: Money::ZERO,
             interval_months: 1,
             due_date: None,
+            payee: None,
             split_by: 1.0,
             shared_with: None,
             debit: None,
@@ -159,6 +167,9 @@ impl BudgetItem {
         }
         if self.others_pay_days_after.is_some_and(|days| !(0..=366).contains(&days)) {
             return fail("others_pay_days_after must be between 0 and 366");
+        }
+        if self.payee.as_deref().is_some_and(|payee| payee_rules(payee).is_empty()) {
+            return fail("payee has to contain a word, or be left out");
         }
         if matches!((self.valid_from, self.valid_to), (Some(from), Some(to)) if to < from) {
             return fail("valid_to is before valid_from");
@@ -206,6 +217,8 @@ pub struct Account {
     pub kind: AccountKind,
     /// Bank or broker
     pub institution: Option<String>,
+    /// Helps to recognise transfers between my own accounts
+    pub iban: Option<String>,
     /// The balance belongs to the emergency fund
     #[serde(default)]
     pub emergency_fund: bool,
