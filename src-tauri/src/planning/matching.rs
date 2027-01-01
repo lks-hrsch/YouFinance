@@ -14,10 +14,7 @@
 //! Nothing of this is entered, so it is kept apart from the items, see [`Found`].
 
 use std::{
-    cell::{
-        LazyCell,
-        OnceCell,
-    },
+    cell::LazyCell,
     collections::{
         BTreeMap,
         HashMap,
@@ -456,7 +453,7 @@ pub fn find(plan: &Plan) -> Found {
     let streams = streams(&plan.bookings, plan.today);
     let mut search = SearchState {
         plan,
-        last: streams.iter().map(|stream| &plan.bookings[stream.bookings[stream.bookings.len() - 1].1]).collect(),
+        last: streams.iter().map(|stream| stream.bookings[stream.bookings.len() - 1].1).collect(),
         seekers: families(&plan.items)
             .into_iter()
             .map(|versions| Seeker::new(plan, versions))
@@ -468,7 +465,7 @@ pub fn find(plan: &Plan) -> Found {
         known_until: BTreeMap::new(),
         matched: BTreeMap::new(),
         taken: HashSet::new(),
-        texts: OnceCell::new(),
+        texts: plan.bookings.iter().map(Booking::searchable).collect(),
     };
     if plan.bookings.is_empty() {
         return Found::default();
@@ -486,8 +483,8 @@ pub fn find(plan: &Plan) -> Found {
 struct SearchState<'a> {
     plan: &'a Plan,
     streams: Vec<Stream>,
-    /// Newest booking of each stream
-    last: Vec<&'a Booking>,
+    /// Position of the newest booking of each stream
+    last: Vec<usize>,
     seekers: Vec<Seeker<'a>>,
     in_stream: HashSet<usize>,
     /// Last day with bookings of each account
@@ -496,13 +493,13 @@ struct SearchState<'a> {
     matched: BTreeMap<usize, Match>,
     /// Streams that belong to an item
     taken: HashSet<usize>,
-    /// Of every booking
-    texts: OnceCell<Vec<String>>,
+    /// What every booking can be found by. Worked out once, because every item looks at every booking.
+    texts: Vec<String>,
 }
 
 impl SearchState<'_> {
-    fn texts(&self) -> &[String] {
-        self.texts.get_or_init(|| self.plan.bookings.iter().map(Booking::searchable).collect())
+    fn follows_rules(&self, seeker: &Seeker, position: usize) -> bool {
+        seeker.follows_rules(&self.plan.bookings[position], &self.texts[position])
     }
 
     fn fit(&self, seeker: &Seeker, position: usize) -> i32 {
@@ -519,7 +516,7 @@ impl SearchState<'_> {
         // a budget such as food collects everything from its payees, also what comes back every month
         let pairs = self.pairs(|seeker, stream, last| {
             let fit = seeker.amount_of(stream).0;
-            (fit >= 1 && seeker.is_bill() && seeker.follows_rules(last, &last.searchable())).then_some(fit)
+            (fit >= 1 && seeker.is_bill() && self.follows_rules(seeker, last)).then_some(fit)
         });
         self.assign(pairs, MatchedBy::Payee);
 
@@ -528,9 +525,7 @@ impl SearchState<'_> {
         };
         let of_payee = |search: &Self, index: usize| -> Vec<usize> {
             let seeker = &search.seekers[index];
-            let texts = search.texts();
-            let follows = |position: &usize| seeker.follows_rules(&search.plan.bookings[*position], &texts[*position]);
-            search.free_bookings(seeker).filter(follows).collect()
+            search.free_bookings(seeker).filter(|position| search.follows_rules(seeker, *position)).collect()
         };
         // one booking in the last interval is enough, because the plan knows the rhythm
         let mut pairs = Vec::new();
@@ -567,7 +562,7 @@ impl SearchState<'_> {
                 stream.other_account.and_then(|id| accounts.get(&id)).is_some_and(|name| seeker.is_named(name));
             let fit = seeker.amount_of(stream).0;
             let open = seeker.rules.is_empty() && fit >= 2;
-            let named = to_pot || to_named || seeker.is_named(&last.searchable());
+            let named = to_pot || to_named || seeker.is_named(&self.texts[last]);
             (open && named).then_some(fit + seeker.name_points())
         });
         self.assign(pairs, MatchedBy::Name);
@@ -580,7 +575,7 @@ impl SearchState<'_> {
             }
             let bookings: Vec<usize> = self.free_bookings(seeker).collect();
             let recent = self.in_last_interval(seeker, &bookings).into_iter();
-            let named = recent.filter(|position| seeker.is_named(&self.plan.bookings[*position].searchable()));
+            let named = recent.filter(|position| seeker.is_named(&self.texts[*position]));
             let fits = named.map(|position| (index, position, self.fit(seeker, position)));
             // the whole name is there, so the price may have changed a lot
             let fits = fits.filter(|(_, _, fit)| *fit >= 1);
@@ -596,9 +591,10 @@ impl SearchState<'_> {
         let searches = |seeker: &Seeker| seeker.rules.is_empty() && seeker.in_force && seeker.is_bill();
         let pairs = self.pairs(|seeker, stream, last| {
             let fit = seeker.amount_of(stream).0;
-            let text = Some(last.searchable()).filter(|_| searches(seeker) && !stream.has_ended() && fit >= 2)?;
-            let clear = !self.is_name_of_another(seeker, &text, stream.last_amount, stream.last);
-            (clear && seeker.shared_word(&text).is_some()).then_some(fit)
+            let possible = searches(seeker) && !stream.has_ended() && fit >= 2;
+            let text = &self.texts[last];
+            let found = possible && seeker.shared_word(text).is_some();
+            (found && !self.is_name_of_another(seeker, text, stream.last_amount, stream.last)).then_some(fit)
         });
         self.assign(pairs, MatchedBy::Word);
 
@@ -613,7 +609,7 @@ impl SearchState<'_> {
             for position in self.in_last_interval(seeker, &bookings) {
                 let booking = &self.plan.bookings[position];
                 let fit = self.fit(seeker, position);
-                let text = Some(&self.texts()[position]).filter(|_| fit >= 2);
+                let text = Some(&self.texts[position]).filter(|_| fit >= 2);
                 let Some((text, word)) = text.and_then(|text| Some((text, seeker.shared_word(text)?))) else { continue };
                 let says_enough = fit == 3 || self.is_of_one_payee(word, booking);
                 let amount = Money(booking.amount.0.abs());
@@ -631,7 +627,7 @@ impl SearchState<'_> {
     fn is_of_one_payee(&self, word: &str, of: &Booking) -> bool {
         let payee = |booking: &Booking| payee_words(booking.counterparty.as_deref().unwrap_or_default());
         let (incoming, own) = (of.amount > Money::ZERO, payee(of));
-        let mut with_word = self.plan.bookings.iter().zip(self.texts()).filter(|(_, text)| text.contains(word));
+        let mut with_word = self.plan.bookings.iter().zip(&self.texts).filter(|(_, text)| text.contains(word));
         !own.is_empty()
             && with_word.all(|(booking, _)| (booking.amount > Money::ZERO) != incoming || payee(booking) == own)
     }
@@ -704,11 +700,10 @@ impl SearchState<'_> {
 
     /// The payee or the whole name show that a booking belongs to an item. If only the name does, the amount has to be
     /// similar.
-    fn is_evident(&self, seeker: &Seeker, booking: &Booking, fit: i32) -> bool {
-        let text = booking.searchable();
+    fn is_evident(&self, seeker: &Seeker, position: usize, fit: i32) -> bool {
         match seeker.rules.is_empty() {
-            true => fit >= 2 && seeker.is_named(&text),
-            false => fit >= 1 && seeker.follows_rules(booking, &text),
+            true => fit >= 2 && seeker.is_named(&self.texts[position]),
+            false => fit >= 1 && self.follows_rules(seeker, position),
         }
     }
 
@@ -740,7 +735,7 @@ impl SearchState<'_> {
             let is_near = apart(Money(booking.amount.0.abs()), before.last_amount) <= NEAR;
             let new_contract = (new_rhythm && fit >= 2) || (!seeker.rules.is_empty() && days >= BREAK_DAYS && is_near);
             days > 0
-                && self.is_evident(seeker, booking, fit)
+                && self.is_evident(seeker, *position, fit)
                 && (new_contract || payee(booking) != payee_words(&before.payee))
         };
         let mut later: Vec<usize> = self.free_bookings(seeker).filter(goes_on).collect();
@@ -765,13 +760,12 @@ impl SearchState<'_> {
                 continue;
             }
             let first = found.bookings.first().map(|position| self.plan.bookings[*position].day);
-            let belongs = |booking: &Booking, fit: i32| {
-                let text = booking.searchable();
-                let named = if seeker.rules.is_empty() { seeker.is_named(&text) } else { seeker.follows_rules(booking, &text) };
-                fit >= 1 && named
+            let belongs = |position: usize, fit: i32| match seeker.rules.is_empty() {
+                true => fit >= 1 && seeker.is_named(&self.texts[position]),
+                false => fit >= 1 && self.follows_rules(seeker, position),
             };
             let free = self.free_bookings(seeker);
-            let free = free.filter(|position| belongs(&self.plan.bookings[*position], self.fit(seeker, *position)));
+            let free = free.filter(|position| belongs(*position, self.fit(seeker, *position)));
             free.for_each(|position| claims.entry(position).or_default().push(*index));
             for (position, stream) in self.streams.iter().enumerate() {
                 let is_before = first.is_some_and(|first| stream.last < first) && !self.taken.contains(&position);
@@ -795,7 +789,7 @@ impl SearchState<'_> {
     }
 
     /// Items and streams without each other that have the same direction and rhythm, and how well they fit.
-    fn pairs(&self, fit: impl Fn(&Seeker, &Stream, &Booking) -> Option<i32>) -> Vec<(usize, usize, i32)> {
+    fn pairs(&self, fit: impl Fn(&Seeker, &Stream, usize) -> Option<i32>) -> Vec<(usize, usize, i32)> {
         let mut pairs = Vec::new();
         for (index, seeker) in self.seekers.iter().enumerate().filter(|(index, _)| !self.matched.contains_key(index)) {
             for (position, stream) in self.streams.iter().enumerate() {
@@ -859,23 +853,28 @@ impl SearchState<'_> {
         self.matched.values().flat_map(|found| found.bookings.iter().chain(&found.others).copied()).collect()
     }
 
-    /// Those that can be the last bill of an item. Of two that lie an interval apart, the later one is.
+    /// Those that can be the last bill of an item, of bookings sorted by day. Of two that lie an interval apart, the later
+    /// one is.
     fn in_last_interval(&self, seeker: &Seeker, bookings: &[usize]) -> Vec<usize> {
         let interval = seeker.current.interval_months.min(1200);
         let late = if interval >= 6 { LONG_INTERVAL_LATE_DAYS } else { LATE_DAYS };
-        let recent = |position: &usize| {
+        let day = |position: usize| self.plan.bookings[position].day;
+        let start = |known: Day| known.add_months(-interval).add_days(-late);
+        let starts: HashMap<i32, Day> = self.known_until.iter().map(|(id, known)| (*id, start(*known))).collect();
+        let recent = bookings.iter().copied().filter(|position| {
             let booking = &self.plan.bookings[*position];
-            let known = self.known_until.get(&booking.account_id).copied().unwrap_or(self.plan.today);
-            booking.day > known.add_months(-interval).add_days(-late)
-        };
-        let recent: Vec<usize> = bookings.iter().copied().filter(recent).collect();
+            starts.get(&booking.account_id).is_some_and(|start| booking.day > *start)
+        });
+        let recent: Vec<usize> = recent.collect();
         let is_followed = |position: &usize| {
             let booking = &self.plan.bookings[*position];
             let next = booking.day.add_months(interval);
-            recent.iter().map(|later| &self.plan.bookings[*later]).any(|later| {
-                let in_time = later.day >= next.add_days(-LATE_DAYS) && later.day <= next.add_days(late);
+            let (from, to) = (next.add_days(-LATE_DAYS), next.add_days(late));
+            let in_time = recent.partition_point(|later| day(*later) < from);
+            let in_time = recent[in_time..].iter().take_while(|later| day(**later) <= to);
+            in_time.map(|later| &self.plan.bookings[*later]).any(|later| {
                 let is_similar = apart(Money(later.amount.0.abs()), Money(booking.amount.0.abs())) <= FAR;
-                in_time && is_similar && later.counterparty == booking.counterparty
+                is_similar && later.counterparty == booking.counterparty
             })
         };
         recent.iter().copied().filter(|position| !is_followed(position)).collect()
@@ -957,7 +956,9 @@ impl SearchState<'_> {
     /// With points for how good it is.
     fn stream_candidate(&self, seeker: &Seeker, position: usize) -> Option<(i32, Candidate)> {
         let (stream, last) = (&self.streams[position], self.last[position]);
-        let (points, reason) = possible(seeker, stream, last)?;
+        let last_text = &self.texts[last];
+        let last = &self.plan.bookings[last];
+        let (points, reason) = possible(seeker, stream, last, last_text)?;
         Some((
             points,
             Candidate {
@@ -980,8 +981,7 @@ impl SearchState<'_> {
         if !fits || fit < 2 || booking.day > self.plan.today {
             return None;
         }
-        let text = booking.searchable();
-        let word = seeker.shared_word(&text);
+        let word = seeker.shared_word(&self.texts[position]);
         if fit < 3 && word.is_none() {
             return None;
         }
@@ -1039,14 +1039,13 @@ impl Seeker<'_> {
 }
 
 /// Why a stream could belong to an item, if it could, with points for how likely it is.
-fn possible(seeker: &Seeker, stream: &Stream, last: &Booking) -> Option<(i32, String)> {
+fn possible(seeker: &Seeker, stream: &Stream, last: &Booking, text: &str) -> Option<(i32, String)> {
     if !seeker.can_be(stream.incoming, &stream.currency, stream.own_transfer) {
         return None;
     }
     let same_rhythm = seeker.current.interval_months == stream.interval_months;
-    let text = last.searchable();
-    let word = seeker.shared_word(&text);
-    let by_rule = seeker.follows_rules(last, &text);
+    let word = seeker.shared_word(text);
+    let by_rule = seeker.follows_rules(last, text);
     let fit = seeker.amount_of(stream).0;
     let (days_apart, _) = expected_amounts(seeker.current)
         .into_iter()
@@ -1088,13 +1087,14 @@ fn possible(seeker: &Seeker, stream: &Stream, last: &Booking) -> Option<(i32, St
 /// Items without bookings that a stream could belong to.
 pub fn possible_items(plan: &Plan, stream: &Stream) -> Vec<PossibleItem> {
     let last = &plan.bookings[stream.bookings[stream.bookings.len() - 1].1];
+    let text = last.searchable();
     let open: HashSet<i32> = plan.found().open.iter().map(|item| item.id).collect();
     let mut items: Vec<(i32, PossibleItem)> = families(&plan.items)
         .into_iter()
         .filter(|versions| versions.iter().any(|version| open.contains(&version.id)))
         .map(|versions| Seeker::new(plan, versions))
         .filter_map(|seeker| {
-            let (points, reason) = possible(&seeker, stream, last)?;
+            let (points, reason) = possible(&seeker, stream, last, &text)?;
             Some((points, PossibleItem { id: seeker.current.id, name: seeker.current.name.clone(), reason }))
         })
         .collect();
