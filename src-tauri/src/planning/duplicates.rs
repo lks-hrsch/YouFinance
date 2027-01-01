@@ -113,6 +113,8 @@ const GENERIC: [&str; 95] = [
 /// What a transaction says about the payment, apart from day and amount.
 #[derive(Clone, Debug, Default)]
 pub struct Payment {
+    /// All words of the name as the bank writes it, also of a payment service
+    name: Vec<String>,
     /// Words of its name; empty if nobody is named
     payee: Vec<String>,
     iban: Option<String>,
@@ -164,6 +166,7 @@ impl Payment {
         };
         let own = own_name.map(words).unwrap_or_default();
         Payment {
+            name: words(name),
             payee: if payee.iter().all(is_generic) { Vec::new() } else { payee },
             iban,
             purpose: text.iter().filter(|word| tells_something(word) && !own.contains(word)).cloned().collect(),
@@ -231,6 +234,10 @@ pub fn compare(a: &Payment, b: &Payment) -> Likeness {
 }
 
 fn compare_texts(a: &Payment, b: &Payment) -> Likeness {
+    // the same statement again, also if it says as little as "PayPal, instant transfer"
+    if !a.name.is_empty() && a.name == b.name && a.text == b.text && a.iban == b.iban {
+        return Likeness::Same;
+    }
     let ibans = a.iban.as_ref().zip(b.iban.as_ref());
     let has_same_iban = ibans.is_some_and(|(a, b)| a == b);
     // two accounts of the same person are two payees; a typing error is none
@@ -401,6 +408,7 @@ mod tests {
     #[case::shop_behind_a_service(
         ("PayPal Europe S.a.r.l.", OTHER, "Ihr Einkauf bei Tonwelle AB"), ("Tonwelle", "", ""), Same
     )]
+    #[case::says_little_twice(("PayPal Europe", OTHER, "Instant transfer"), ("PayPal Europe", OTHER, "Instant transfer"), Same)]
     // the same payee, but something else
     #[case::purpose(("Books", "", "Novel"), ("Books", "", "Calendar"), Doubtful)]
     #[case::order_number(("Books", "", "Your order 4711"), ("Books", "", "Your order 4712"), Doubtful)]
