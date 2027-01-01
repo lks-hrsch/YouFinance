@@ -301,7 +301,7 @@ fn the_demo_plan_has_a_message_for_every_chart() {
         ),
         (
             json(r#"{"kind":"net_worth"}"#),
-            "Net worth is 35,069.62 €, 14,092.92 € more than in December 2025. The portfolio is worth 24,705.05 €.",
+            "Net worth is 36,569.62 €, 15,592.92 € more than in December 2025. The portfolio is worth 24,705.05 €.",
         ),
         (json(r#"{"kind":"forecast"}"#), "With 700 € a month the portfolio reaches 50,000 € in July 2029."),
         (

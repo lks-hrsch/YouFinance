@@ -145,6 +145,15 @@ export function date(day?: Day, withoutYear?: number): string {
   return year === withoutYear ? short : `${short} ${year}`;
 }
 
+const ISO_DAY = /\b\d{4}-\d{2}-\d{2}\b/g;
+/** Names of arguments at the end of a question, such as "(payee, or due_date)" */
+const ARGUMENTS = / \([^()]*\b(payee|debit|[a-z]+_[a-z_]+)\b[^()]*\)$/;
+
+/** A sentence of a tool as a person reads it: with written dates and without the names of arguments. */
+export function sentence(text: string): string {
+  return text.replace(ARGUMENTS, "").replace(ISO_DAY, (day) => date(day));
+}
+
 const ordinals = new Intl.PluralRules("en-US", { type: "ordinal" });
 const ENDINGS: Partial<Record<Intl.LDMLPluralRule, string>> = {
   few: "rd",

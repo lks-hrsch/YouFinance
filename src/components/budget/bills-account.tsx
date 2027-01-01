@@ -8,7 +8,7 @@ import LinkButton from "@/components/shared/link-button";
 import Panel from "@/components/shared/panel";
 import { Empty } from "@/components/shared/states";
 import Status from "@/components/shared/status";
-import { date, euro, plain } from "@/lib/format";
+import { date, euro, plain, sentence } from "@/lib/format";
 import { every } from "@/lib/labels";
 import { cn } from "@/lib/utils";
 import type {
@@ -136,7 +136,7 @@ export default function BillsAccount({
                       {gap.name}
                     </LinkButton>
                   )}
-                  : {gap.problem}
+                  : {sentence(gap.problem)}
                   {candidate && (
                     <span className="mt-1 mb-2 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 rounded-md bg-muted/60 px-2 py-1.5">
                       <span className="min-w-0 flex-1 basis-64">

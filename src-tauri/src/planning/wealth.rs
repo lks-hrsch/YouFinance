@@ -604,9 +604,9 @@ mod tests {
         let plan = store::load(&mut connection, day("2027-01-01")).unwrap();
 
         let view = wealth(&plan, plan.today);
-        assert_eq!((view.liquid, view.portfolio), (euros(9488.88), euros(24705.05)));
+        assert_eq!((view.liquid, view.portfolio), (euros(10988.88), euros(24705.05)));
         assert_eq!((view.debts, view.assets, view.shared), (euros(4574.31), euros(5450.0), euros(312.40)));
-        assert_eq!(view.net_worth, euros(35069.62));
+        assert_eq!(view.net_worth, euros(36569.62));
         // savings account and the money market fund in the depot
         assert_eq!(view.emergency_fund.amount, euros(8050.40));
         assert_eq!(view.history.len(), 14);

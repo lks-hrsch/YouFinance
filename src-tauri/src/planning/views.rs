@@ -943,7 +943,7 @@ pub struct Hint {
     /// true: needs attention; false: good to know
     pub warning: bool,
     pub text: String,
-    /// Page of the app that shows more: budget, portfolio, wealth, goals
+    /// Page of the app that shows more: budget, portfolio, wealth, goals, transactions
     pub page: String,
 }
 

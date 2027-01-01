@@ -5,7 +5,7 @@ import Amount from "@/components/shared/amount";
 import { Empty } from "@/components/shared/states";
 import Status from "@/components/shared/status";
 import { Button } from "@/components/ui/button";
-import { date, euro, NOTHING } from "@/lib/format";
+import { date, euro, NOTHING, sentence } from "@/lib/format";
 import type {
   ExpectedPayment,
   UntilPaydayView,
@@ -74,7 +74,7 @@ export default function UntilPayday({ view }: { view: UntilPaydayView }) {
           <ul className="space-y-1 text-[13px]">
             {missing.map((problem) => (
               <li key={problem}>
-                <Status state="warning">{problem}</Status>
+                <Status state="warning">{sentence(problem)}</Status>
               </li>
             ))}
           </ul>

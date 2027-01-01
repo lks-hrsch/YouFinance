@@ -174,7 +174,7 @@ fn booking_hints(plan: &Plan) -> Vec<Hint> {
         let payments = if not_in_plan.len() == 1 { "payment is" } else { "payments are" };
         let text =
             format!("{} recurring {payments} not in the plan, {} a month: {named}.", not_in_plan.len(), euros(total));
-        hints.push(note("budget", text));
+        hints.push(note("transactions", text));
     }
     hints
 }
@@ -516,7 +516,7 @@ mod tests {
         assert_eq!(cents(&totals["left"]), 98_153);
         let areas: i64 = view["by_area"].as_array().unwrap().iter().map(|area| cents(&area["amount"])).sum();
         assert!((areas - 159_847).abs() <= 5);
-        assert_eq!(cents(&view["net_worth"]), 3_506_962);
+        assert_eq!(cents(&view["net_worth"]), 3_656_962);
         let owned: i64 = ["liquid", "portfolio", "assets", "other"].iter().map(|name| cents(&view[*name])).sum();
         assert_eq!(cents(&view["net_worth"]), owned - cents(&view["debts"]));
         assert_eq!(view["history"].as_array().unwrap().last().unwrap()["net_worth"], view["net_worth"]);

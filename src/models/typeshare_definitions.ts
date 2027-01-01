@@ -715,7 +715,7 @@ export interface Hint {
 	/** true: needs attention; false: good to know */
 	warning: boolean;
 	text: string;
-	/** Page of the app that shows more: budget, portfolio, wealth, goals */
+	/** Page of the app that shows more: budget, portfolio, wealth, goals, transactions */
 	page: string;
 }
 

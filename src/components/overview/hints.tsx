@@ -1,6 +1,7 @@
 import { ArrowRight } from "lucide-react";
 import Link from "next/link";
 import Status from "@/components/shared/status";
+import { sentence } from "@/lib/format";
 import type { Hint } from "@/models/typeshare_definitions";
 
 /** Hints only name the page. Those about transactions are about payments that come back. */
@@ -25,7 +26,7 @@ export default function Hints({ hints }: { hints: Hint[] }) {
             href={`/${TABS[hint.page] ?? hint.page}`}
           >
             <Status state={hint.warning ? "warning" : "info"}>
-              {hint.text}
+              {sentence(hint.text)}
             </Status>
             <ArrowRight
               aria-hidden
