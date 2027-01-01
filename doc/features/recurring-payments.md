@@ -18,7 +18,8 @@ an agent can hand over what it read elsewhere, for example in a PDF.
 - It works completely or changes nothing. What looks odd comes back in `warnings`.
 - `own_transfer` on a row says whether it is a transfer between your own accounts, and wins over what is worked out. Importing
   a known row again with another value changes it, unless it is in doubt whether it is the same one.
-- The file has to belong to the account: if both have an IBAN, it must be the same.
+- The file has to belong to the account: if both have an IBAN, it must be the same. A file of another account of the app is
+  refused, also if the IBAN of that account is only known from its statements.
 
 [`doc/examples/transactions/`](../examples/transactions) has 14 months of made-up statements that fit the
 [demo plan](../examples/demo-plan.json), one file per account.

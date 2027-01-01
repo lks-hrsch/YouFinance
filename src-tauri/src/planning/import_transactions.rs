@@ -1,6 +1,9 @@
 //! Transactions from a bank statement or from the agent, without adding any twice.
 
-use std::collections::BTreeMap;
+use std::collections::{
+    BTreeMap,
+    HashSet,
+};
 
 use base64::{
     engine::general_purpose::STANDARD,
@@ -27,6 +30,7 @@ use super::{
     duplicates::*,
     holdings::files,
     inputs::*,
+    model::*,
     names::*,
     store::{
         account_called,
@@ -74,7 +78,9 @@ struct Known {
 /// The account that gets the transactions.
 struct Target<'a> {
     id: i32,
+    name: &'a str,
     iban: Option<String>,
+    accounts: &'a [Row<Account>],
     stored: &'a Stored,
 }
 
@@ -88,8 +94,13 @@ pub fn import_transactions(
     let accounts = accounts(connection)?;
     let stored = Stored::load(connection, &accounts)?;
     let own = accounts.iter().find(|account| account.id == account_id);
-    let target =
-        Target { id: account_id, iban: own.and_then(|account| iban(account.iban.as_deref()?)), stored: &stored };
+    let target = Target {
+        id: account_id,
+        name: &account,
+        iban: own.and_then(|account| iban(account.iban.as_deref()?)),
+        accounts: &accounts,
+        stored: &stored,
+    };
     let new = match (input.path, input.content_base64, input.transactions) {
         (Some(path), None, None) => from_file(&files::read(&path)?, &target)?,
         (None, Some(content), None) => {
@@ -152,22 +163,67 @@ fn from_file(content: &[u8], target: &Target) -> Result<Vec<New>> {
         );
     };
 
-    let mut owners: Vec<String> =
-        found.iter().filter_map(|found| iban(found.debtor_iban.as_deref().unwrap_or_default())).collect();
-    owners.sort();
-    owners.dedup();
+    let owners: HashSet<String> = found
+        .iter()
+        .filter_map(|found| found.debtor_iban.as_deref().map(account_number))
+        .filter(|owner| !owner.is_empty())
+        .collect();
     if owners.len() > 1 {
         return Err("the file has transactions of several accounts, import one at a time".to_string());
     }
-    if let Some((owner, expected)) = owners.first().zip(target.iban.as_ref()).filter(|(owner, iban)| owner != iban) {
-        let end = |iban: &str| iban[iban.len() - 4..].to_string();
-        return Err(format!(
-            "the file belongs to the account with the IBAN …{}, but this one has …{}",
-            end(owner),
-            end(expected)
-        ));
+    if let Some(owner) = owners.iter().next() {
+        check_owner(owner, target)?;
     }
     found.into_iter().enumerate().map(|(index, found)| check(found, None, true, index)).collect()
+}
+
+/// The file has to belong to the account, and to no other one. What the user said about an account counts more than what
+/// its transactions show, which may come from a wrong file.
+fn check_owner(owner: &str, target: &Target) -> Result<()> {
+    let end = |number: &str| number.chars().skip(number.chars().count().saturating_sub(4)).collect::<String>();
+    let others = || target.accounts.iter().filter(|account| account.id != target.id);
+    let has = |account: &Row<Account>| is_number_of(owner, account.iban.as_deref().unwrap_or_default());
+    let shows = |id: i32| target.stored.own_side(id).1.is_some_and(|number| is_number_of(owner, &number));
+
+    if target.iban.as_deref().is_some_and(|iban| is_number_of(owner, iban)) {
+        return Ok(());
+    }
+    if let Some(other) = others().find(|account| has(account)) {
+        return Err(format!(
+            "the file belongs to the account '{}' (…{}), not to '{}'",
+            other.name,
+            end(owner),
+            target.name
+        ));
+    }
+    if let Some(other) = others().filter(|_| !shows(target.id)).find(|account| shows(account.id)) {
+        return Err(format!(
+            "the file belongs to '{}' (…{}), as the transactions of that account show, not to '{}'. If that is wrong, \
+             set the IBAN of '{}' with set_account",
+            other.name,
+            end(owner),
+            target.name,
+            target.name
+        ));
+    }
+    match (iban(owner), &target.iban) {
+        (Some(owner), Some(expected)) => Err(format!(
+            "the file belongs to the account with the IBAN …{}, but this one has …{}",
+            end(&owner),
+            end(expected)
+        )),
+        _ => Ok(()),
+    }
+}
+
+/// Whether both are the same account. MT940 files may have "bank code/account number", which are parts of a German IBAN.
+fn is_number_of(number: &str, iban: &str) -> bool {
+    let iban = account_number(iban);
+    let Some((bank, account)) = number.split_once('/').filter(|_| iban.starts_with("DE") && iban.len() == 22) else {
+        return !number.is_empty() && number == iban;
+    };
+    let digits: String = account.chars().take_while(char::is_ascii_digit).collect();
+    !digits.is_empty() && iban.get(4..) == Some(&format!("{bank}{digits:0>10}"))
 }
 
 /// Stored the way GoCardless does it, so that a later connection to the bank recognises them: whoever pays is the debtor.
@@ -762,6 +818,41 @@ mod tests {
         for again in again {
             assert_eq!((counts(&again), &again["warnings"]), ([1, 0, 1], &json!([])));
         }
+    }
+
+    /// Main has the IBAN, or it is known from its statement. Bills has none.
+    #[rstest]
+    #[case::entered(true, OWN)]
+    #[case::from_its_statement(false, OWN)]
+    #[case::bank_code_and_number(true, "00000000/1")]
+    fn the_file_of_another_own_account_is_refused(#[case] entered: bool, #[case] owner: &str) {
+        let mut connection = if entered { database() } else { test_connection() };
+        for name in ["Main", "Bills"] {
+            run(&mut connection, "set_account", json!({ "name": name })).unwrap();
+        }
+        let content = mt940_of(owner, &[":61:2612021202D20,00NDDTNONREF\n:86:105?00KARTE?32Cinema".to_string()]);
+        let into = |connection: &mut SqliteConnection, account: &str| {
+            let content = STANDARD.encode(&content);
+            run(connection, "import_transactions", json!({ "account": account, "content_base64": content }))
+        };
+        into(&mut connection, "Main").unwrap();
+        let error = into(&mut connection, "Bills").unwrap_err();
+        assert!(error.contains("'Main'") && error.contains("'Bills'") && !error.contains(OWN), "{error}");
+        assert_eq!(stored(&mut connection).len(), 1);
+        // what the user says about the account wins over what its transactions look like
+        if !entered {
+            run(&mut connection, "set_account", json!({ "name": "Bills", "iban": OWN })).unwrap();
+            into(&mut connection, "Bills").unwrap();
+            assert!(into(&mut connection, "Main").unwrap_err().contains("'Bills'"));
+        }
+    }
+
+    #[test]
+    fn a_file_of_two_accounts_is_refused() {
+        let line = || ":61:2612021202D20,00NDDTNONREF\n:86:105?00KARTE?32Cinema".to_string();
+        let content = ["12345678/1", "12345678/2"].map(|own| mt940_of(own, &[line()])).join("\n");
+        let error = import_file(&mut database(), content.as_bytes()).unwrap_err();
+        assert!(error.contains("several accounts"), "{error}");
     }
 
     #[test]
