@@ -303,6 +303,8 @@ fn is_creditor_the_other(booking: &Transaction, own: &Side) -> Option<bool> {
         (Some(true), _) => Some(true),
         (_, Some(true)) => Some(false),
         _ if empty(&debtor) || empty(&creditor) => Some(!empty(&creditor)),
+        // "bank code/account number" only comes from a file
+        _ if debtor.0.is_none() && debtor.1.as_deref().is_some_and(|number| iban(number).is_none()) => Some(true),
         // without account numbers, the name can still say whose side it is
         _ if incoming && own.0.is_some() && debtor.0 == own.0 => Some(true),
         _ if !incoming => Some(true),
@@ -742,6 +744,27 @@ mod tests {
         let booking = &plan.bookings[1];
         assert_eq!((booking.counterparty.clone(), booking.iban.clone()), side(expected.0, expected.1));
         assert_eq!(booking.amount, Money(cents.into()));
+    }
+
+    /// MT940 files name the account by bank code and number, also if its IBAN is known.
+    #[rstest]
+    #[case::incoming(100, ("Employer", OTHER), ("Employer", OTHER))]
+    #[case::incoming_without_iban(100, ("Employer", ""), ("Employer", ""))]
+    #[case::outgoing(-100, ("Shop", OTHER), ("Shop", OTHER))]
+    #[case::nobody(100, ("", ""), ("", ""))]
+    fn the_account_number_of_a_file_is_the_account_itself(
+        #[case] cents: i32,
+        #[case] creditor: (&str, &str),
+        #[case] expected: (&str, &str),
+    ) {
+        for own_iban in [Value::Null, json!(OWN)] {
+            let mut connection = database();
+            run(&mut connection, "set_account", json!({ "name": "Main", "iban": own_iban })).unwrap();
+            let own = side("", "12345678/0000000001");
+            store(&mut connection, 1, "2026-01-05", cents, own, side(creditor.0, creditor.1));
+            let booking = &plan(&mut connection).bookings[0];
+            assert_eq!((booking.counterparty.clone(), booking.iban.clone()), side(expected.0, expected.1));
+        }
     }
 
     /// Name and IBAN of the debtor, then of the creditor.
