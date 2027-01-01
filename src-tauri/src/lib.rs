@@ -1,7 +1,9 @@
 pub mod banking;
 mod commands;
-mod database;
+pub mod database;
+pub mod mcp;
 pub mod model;
+pub mod planning;
 pub mod schema;
 
 use tauri::{Manager, Emitter};
@@ -25,6 +27,7 @@ pub fn run() {
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_opener::init())
         .invoke_handler(tauri::generate_handler![
+            run_tool,
             sync_all_accounts,
             sync_provider_accounts,
             sync_account,

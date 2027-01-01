@@ -13,6 +13,15 @@ Welcome to the YouFinance documentation directory. This folder contains structur
 - **[Loading Live Data via GoCardless into Database](./features/load-live-data-via-gocardless-into-database.md)**
   - Documents the GoCardless Bank Account Data API integration: two-phase bank connection flow (requisitions), authentication, transaction sync commands, field mapping, and deduplication strategy.
 
+- **[Budget, Pots, Wealth and Goals](./features/budget-and-planning.md)**
+  - What planning can answer, how to get a plan in, and how budget shares, transfers, the bills account, net worth and goals are calculated.
+
+- **[Portfolio Breakdown](./features/portfolio-breakdown.md)**
+  - Breaks funds down into single companies, to the cent. Describes where to get fund holdings, how they are read, and how companies are merged.
+
+- **[Agent Access over MCP](./features/agent-access-over-mcp.md)**
+  - The MCP server that gives an agent the same tools the app uses, including charts as images.
+
 ## 📝 Documenting New Features
 
 When expanding YouFinance structures, please create a dedicated markdown document within the `features/` subdirectory and formally link it here to maintain an accessible, high-level project map.
@@ -49,6 +58,14 @@ erDiagram
 
     TRANSACTIONS ||--o{ TRANSACTION_PROVIDERS : sourced_from
     PROVIDERS ||--o{ TRANSACTION_PROVIDERS : imported_via
+
+    BANK_ACCOUNTS ||--o| ACCOUNT_DETAILS : described_by
+    BANK_ACCOUNTS ||--o{ ACCOUNT_BALANCES : worth
+    BANK_ACCOUNTS ||--o{ POTS : holds
+    BANK_ACCOUNTS ||--o{ POSITIONS : holds
+    SECURITIES ||--o{ POSITIONS : held_as
+    SECURITIES ||--o{ FUND_HOLDINGS : consists_of
+    POTS |o..o{ BUDGET_ITEMS : "receives share of (by name)"
 
     PROVIDERS {
         int id PK
@@ -127,6 +144,140 @@ erDiagram
         string created_at
         string deleted_at
     }
+
+    BUDGET_ITEMS {
+        int id PK
+        string name
+        string kind
+        string area
+        string cost_type
+        bool essential
+        bigint amount_minor
+        int interval_months
+        string due_date
+        double split_by
+        string shared_with
+        string debit
+        int others_pay_days_after
+        string paid_by
+        string pot
+        bool covered_by_emergency_fund
+        string valid_from
+        string valid_to
+        int sort_order
+        string note
+    }
+
+    POTS {
+        int id PK
+        string name
+        string group_name
+        int bank_account_id FK
+        bigint cap_minor
+        string note
+    }
+
+    ACCOUNT_DETAILS {
+        int bank_account_id PK, FK
+        string kind
+        string institution
+        bool emergency_fund
+        bool shared
+        bool hidden
+        double interest_rate
+        bigint monthly_payment_minor
+        string payment_from
+        string note
+    }
+
+    ACCOUNT_BALANCES {
+        int id PK
+        int bank_account_id FK
+        string date
+        bigint balance_minor
+        string source
+    }
+
+    SECURITIES {
+        int id PK
+        string isin
+        string name
+        string kind
+        string country
+        string sector
+        string holdings_as_of
+        string holdings_source
+    }
+
+    POSITIONS {
+        int id PK
+        int bank_account_id FK
+        int security_id FK
+        double quantity
+        bigint value_minor
+        string as_of
+        bool emergency_fund
+    }
+
+    FUND_HOLDINGS {
+        int id PK
+        int security_id FK
+        string isin
+        string name
+        string ticker
+        double weight
+        string country
+        string sector
+        string asset_class
+    }
+
+    ASSETS {
+        int id PK
+        string name
+        string group_name
+        bigint value_minor
+        double yearly_loss_rate
+        string as_of
+        string note
+    }
+
+    GOALS {
+        int id PK
+        string kind
+        int position
+        string text
+        string metric
+        double target
+        string due_date
+        string reached_at
+        string note
+    }
+
+    TAX_ALLOWANCES {
+        int id PK
+        int year
+        string institution
+        bigint granted_minor
+        bigint used_minor
+        string as_of
+        string note
+    }
+
+    EVALUATIONS {
+        string key PK
+        string title
+        string status
+        string as_of
+        string period_from
+        string period_to
+        string figures_json
+        string note
+    }
+
+    PLANNING_SETTINGS {
+        string key PK
+        string value_json
+    }
 ```
 
 ### TRANSACTION_PROVIDERS Table
@@ -137,4 +288,5 @@ The `TRANSACTION_PROVIDERS` table links each imported transaction to the provide
 
 - **UNIQUE Constraint**: The `TRANSACTIONS` table has a UNIQUE constraint on (bank_account_id, booking_date, amount_minor, currency_code, debtor_iban, creditor_iban) to prevent duplicate transactions from being imported multiple times.
 - **Soft Deletes**: The `deleted_at` field is present in all tables but is currently scaffolded and not yet activated. In the future, this will enable soft deletion (marking records as deleted without removing them) for audit and recovery purposes.
-- **Amount Storage**: Monetary amounts are stored as `int` (32-bit integer) in minor units (e.g., cents for EUR). This supports values up to ±21.4 million EUR, which is appropriate for personal finance applications.
+- **Amount Storage**: Monetary amounts of transactions are stored as `int` (32-bit integer) in minor units (e.g., cents for EUR). This supports values up to ±21.4 million EUR, which is appropriate for personal finance applications.
+- **Planning Tables**: Amounts are stored as `bigint` in minor units. See [Budget, Pots, Wealth and Goals](./features/budget-and-planning.md).

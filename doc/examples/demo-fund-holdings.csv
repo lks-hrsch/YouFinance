@@ -1,0 +1,14 @@
+Demo Emerging Markets Fund
+Fund Holdings as of,"30-Dec-2026"
+
+Name,ISIN,Weight (%),Location,Sector,Asset Class
+"Taiwan Semiconductor Manufacturing",TW0002330008,"18.40",Taiwan,Information Technology,Equity
+"Samsung Electronics",KR7005930003,"12.70",South Korea,Information Technology,Equity
+"Tencent Holdings",KYG875721634,"11.90",China,Communication,Equity
+"Alibaba Group",KYG017191142,"10.60",China,Consumer Discretionary,Equity
+"HDFC Bank",INE040A01034,"9.80",India,Financials,Equity
+"Reliance Industries",INE002A01018,"8.30",India,Energy,Equity
+"Vale SA",BRVALEACNOR0,"7.60",Brazil,Materials,Equity
+"USD Cash",-,"20.70",United States,Cash and/or Derivatives,Cash
+
+"Demo data, made up for this example."

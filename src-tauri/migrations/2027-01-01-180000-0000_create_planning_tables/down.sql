@@ -1,0 +1,12 @@
+DROP TABLE evaluations;
+DROP TABLE tax_allowances;
+DROP TABLE planning_settings;
+DROP TABLE goals;
+DROP TABLE assets;
+DROP TABLE fund_holdings;
+DROP TABLE positions;
+DROP TABLE securities;
+DROP TABLE account_balances;
+DROP TABLE account_details;
+DROP TABLE pots;
+DROP TABLE budget_items;
