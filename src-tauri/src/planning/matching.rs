@@ -1109,7 +1109,12 @@ pub fn possible_items(plan: &Plan, stream: &Stream) -> Vec<PossibleItem> {
 
 pub fn recurring_payments(plan: &Plan, input: RecurringInput) -> Result<RecurringView, String> {
     let account = input.account.as_ref().map(|account| plan.account_called(account)).transpose()?;
-    let search = input.search.as_deref().map(|search| words(search).join(" "));
+    let search = input.search.as_deref().map(str::trim).filter(|search| !search.is_empty());
+    let search = search.map(|search| match words(search).join(" ") {
+        words if words.is_empty() => Err(format!("search needs at least one letter or digit, '{search}' has none")),
+        words => Ok(words),
+    });
+    let search = search.transpose()?;
     let streams = plan.found().streams.iter().enumerate().filter(|(_, stream)| {
         let incoming = input.direction.map(|direction| direction == Direction::In);
         account.is_none_or(|account| account.id == stream.account_id)
@@ -1447,6 +1452,17 @@ mod tests {
         assert_eq!(plan.found().streams.iter().filter(|stream| stream.next.is_some()).count(), new.len() / 3);
         let view = recurring_payments(&plan, RecurringInput { include_ended: true, ..Default::default() }).unwrap();
         assert!(view.payments.iter().all(|payment| payment.budget_item.is_some()));
+    }
+
+    #[rstest]
+    #[case::nothing(Some(" "), Some(1))]
+    #[case::payee(Some("nordnetz"), Some(1))]
+    #[case::other_payee(Some("Seaguard"), Some(0))]
+    #[case::no_letters(Some("-"), None)]
+    fn searches_payments(#[case] search: Option<&str>, #[case] expected: Option<usize>) {
+        let plan = plan([], &monthly(&TENTH, -60.0, "Nordnetz AG", ""));
+        let input = RecurringInput { search: search.map(str::to_string), ..Default::default() };
+        assert_eq!(recurring_payments(&plan, input).ok().map(|view| view.payments.len()), expected);
     }
 
     /// The contract has ended, and what came after that is no new one.
