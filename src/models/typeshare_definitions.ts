@@ -1146,7 +1146,7 @@ export interface RecurringInput {
 	direction?: Direction;
 	/** Only if payee or budget item contain this */
 	search?: string;
-	/** Only what has no item in the budget yet */
+	/** Only what has no item in the budget yet, without interest on loans, which their instalment covers */
 	not_in_plan: boolean;
 	/** Also payments that stopped */
 	include_ended: boolean;

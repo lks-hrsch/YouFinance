@@ -250,7 +250,8 @@ fn only_planned(plan: &Plan, account: &Row<Account>, payday: Day) -> Vec<String>
         let paid_from = of_pot.or(plan.settings.reserve_account.as_deref().filter(|_| in_reserve));
         paid_from.is_some_and(|name| !same_name(name, &account.name))
     };
-    let items = plan.items.iter().filter(|item| item.kind != ItemKind::Income && item.paid_by.is_none());
+    let costs = |item: &&Row<BudgetItem>| item.kind != ItemKind::Income && item.amount != Money::ZERO;
+    let items = plan.items.iter().filter(|item| costs(item) && item.paid_by.is_none());
     let unseen: Vec<_> = items.filter(|item| !is_expected(plan, item) && !elsewhere(item)).collect();
     let due = unseen.iter().filter_map(|item| {
         let due = super::budget::due_dates(item, plan.today).next().filter(|due| *due < payday)?;
@@ -529,7 +530,8 @@ mod tests {
             cost_type: Some(cost_type),
             ..Default::default()
         };
-        let items = [item("Gym", CostType::Fixed), item("Food", CostType::Variable)];
+        let paused = BudgetItem { amount: Money::ZERO, ..item("Course", CostType::Fixed) };
+        let items = [item("Gym", CostType::Fixed), item("Food", CostType::Variable), paused];
         plan.items = (1..).zip(items).map(|(id, data)| Row { id, data }).collect();
         plan.found = Default::default();
         assert_eq!(ask(&plan, None).missing, ["Not counted, because nobody knows when it is due: Gym."]);

@@ -228,10 +228,12 @@ pub fn open_dates<'a>(plan: &'a Plan, item: &'a Row<BudgetItem>) -> impl Iterato
     })
 }
 
-/// Payments from my accounts that still come back and belong to no item.
+/// Payments from my accounts that still come back and belong to no item. Interest on a loan is no gap in the plan: its
+/// instalment covers it.
 pub fn not_in_plan(plan: &Plan) -> impl Iterator<Item = &Stream> {
     plan.found().streams.iter().enumerate().filter_map(move |(index, stream)| {
-        let mine = plan.account(stream.account_id).is_some_and(|account| !account.shared);
+        let account = plan.account(stream.account_id);
+        let mine = account.is_some_and(|account| !account.shared && account.kind != AccountKind::Loan);
         let open = !stream.incoming && !stream.own_transfer && !stream.has_ended();
         let open = open && !plan.found().by_stream.contains_key(&index);
         (mine && open && stream.currency == "EUR").then_some(stream)
@@ -1111,9 +1113,13 @@ pub fn recurring_payments(plan: &Plan, input: RecurringInput) -> Result<Recurrin
             && incoming.is_none_or(|incoming| incoming == stream.incoming)
             && (input.include_ended || !stream.has_ended())
     });
+    let of_loan = |name: &str| plan.account_named(name).is_some_and(|account| account.kind == AccountKind::Loan);
+    let lacks_item = |payment: &RecurringPayment| {
+        payment.budget_item.is_none() && !payment.own_transfer && !of_loan(&payment.account)
+    };
     let payments: Vec<RecurringPayment> = streams
         .map(|(index, stream)| recurring_payment(plan, index, stream))
-        .filter(|payment| !input.not_in_plan || (payment.budget_item.is_none() && !payment.own_transfer))
+        .filter(|payment| !input.not_in_plan || lacks_item(payment))
         .filter(|payment| {
             let item = payment.budget_item.as_ref().map_or("", |item| &item.name);
             let text = searchable(&format!("{} {item}", payment.payee));
@@ -1491,6 +1497,17 @@ mod tests {
         assert_eq!((found.transactions.len(), found.due_date), (8, None));
         // so the box is in the plan
         assert_eq!(not_in_plan(&plan).count(), 0);
+    }
+
+    #[rstest]
+    #[case::checking(AccountKind::Checking, 1)]
+    #[case::interest_on_a_loan(AccountKind::Loan, 0)]
+    fn names_what_the_plan_lacks(#[case] kind: AccountKind, #[case] expected: usize) {
+        let mut plan = plan([], &monthly(&TENTH, -12.0, "Loan Bank", "Interest"));
+        plan.accounts[0].data.kind = kind;
+        assert_eq!(not_in_plan(&plan).count(), expected);
+        let input = RecurringInput { not_in_plan: true, ..Default::default() };
+        assert_eq!(recurring_payments(&plan, input).unwrap().payments.len(), expected);
     }
 
     /// Two items want the same booking: the amount decides, or the longer name, or nobody.

@@ -381,7 +381,7 @@ pub struct RecurringInput {
     pub direction: Option<Direction>,
     /// Only if payee or budget item contain this
     pub search: Option<String>,
-    /// Only what has no item in the budget yet
+    /// Only what has no item in the budget yet, without interest on loans, which their instalment covers
     pub not_in_plan: bool,
     /// Also payments that stopped
     pub include_ended: bool,
