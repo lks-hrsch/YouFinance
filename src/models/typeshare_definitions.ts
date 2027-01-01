@@ -1409,7 +1409,10 @@ export interface TransactionsSummary {
 	 * doubtful ones
 	 */
 	already_there: number;
-	/** Known ones for which own_transfer was changed */
+	/**
+	 * Known ones for which own_transfer was changed, or whose day or currency an older version had read wrongly from an
+	 * MT940 file
+	 */
 	updated: number;
 	first?: Day;
 	last?: Day;

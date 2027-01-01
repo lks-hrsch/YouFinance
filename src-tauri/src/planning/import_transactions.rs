@@ -60,12 +60,14 @@ struct New {
     own_transfer: Option<bool>,
     /// The account itself is the debtor
     own_is_debtor: bool,
+    is_mt940: bool,
 }
 
 /// A stored transaction, as far as it is needed to recognise it.
 struct Known {
     id: i32,
     day: Day,
+    value_date: Option<String>,
     amount: Money,
     currency: String,
     /// Two if it is not certain which side is the account itself
@@ -123,7 +125,9 @@ pub fn import_transactions(
     for (new, same) in find_known(new, &known, &own) {
         match same {
             Some((known, Likeness::Same)) => {
-                updated += i32::from(say_own_transfer(connection, known.id, new.own_transfer)?);
+                let is_put_right = !new.fits(known) && put_right(connection, known.id, &new.transaction)?;
+                let is_news = say_own_transfer(connection, known.id, new.own_transfer)?;
+                updated += i32::from(is_put_right || is_news);
             }
             // whatever is said about the new one may not be true for the known one
             Some((known, _)) => doubtful.push(format!("{} (known: {})", describe(&new), known.name)),
@@ -174,7 +178,8 @@ fn from_file(content: &[u8], target: &Target) -> Result<Vec<New>> {
     if let Some(owner) = owners.iter().next() {
         check_owner(owner, target)?;
     }
-    found.into_iter().enumerate().map(|(index, found)| check(found, None, true, index)).collect()
+    let new = found.into_iter().enumerate().map(|(index, found)| check(found, None, true, index));
+    new.map(|new| Ok(New { is_mt940, ..new? })).collect()
 }
 
 /// The file has to belong to the account, and to no other one. What the user said about an account counts more than what
@@ -279,7 +284,7 @@ fn check(
     if [i32::MIN, i32::MAX].contains(&transaction.amount_minor) {
         return fail("the amount is too large".to_string());
     }
-    Ok(New { transaction, day, own_transfer, own_is_debtor })
+    Ok(New { transaction, day, own_transfer, own_is_debtor, is_mt940: false })
 }
 
 fn what_looks_odd(new: &[New], today: Day) -> Vec<String> {
@@ -330,7 +335,27 @@ impl New {
         }
     }
 
-    fn payment(&self, own_name: Option<&str>) -> Payment {
+    fn fits(&self, known: &Known) -> bool {
+        known.day == self.day && known.currency == self.transaction.currency_code
+    }
+
+    /// Until January 2027, the value date in an MT940 file was stored as the booking day, and the booking day as the value
+    /// date, with the year of the other one.
+    fn days_before(&self) -> Option<(Day, String)> {
+        let value_date: Day = self.transaction.value_date.as_deref()?.parse().ok()?;
+        Some((value_date, format!("{}{}", value_date.0.format("%Y"), self.day.0.format("-%m-%d"))))
+    }
+
+    /// Whether the known one was read from the same line at that time. A currency that was only in `:60M:` was then EUR.
+    fn was_read_as(&self, known: &Known) -> bool {
+        let Some((day, value_date)) = self.days_before() else { return false };
+        let currency = &self.transaction.currency_code;
+        known.day == day
+            && known.value_date.as_ref() == Some(&value_date)
+            && (known.currency == *currency || self.is_mt940 && known.currency == "EUR")
+    }
+
+    fn payment(&self, value_date: Option<&str>, own_name: Option<&str>) -> Payment {
         let found = &self.transaction;
         let (name, number) = self.other_side();
         let booking = Booking {
@@ -340,7 +365,7 @@ impl New {
             mandate: found.mandate_reference.clone(),
             ..Default::default()
         };
-        Payment::new(&booking, found.value_date.as_deref(), found.balance_after_minor, own_name)
+        Payment::new(&booking, value_date, found.balance_after_minor, own_name)
     }
 }
 
@@ -365,6 +390,7 @@ fn known_transactions(target: &Target, own: &Side) -> Vec<Known> {
         Some(Known {
             id: booking.id,
             day: booking.day,
+            value_date: found.value_date.clone(),
             amount: booking.amount,
             currency: booking.currency.clone(),
             readings: found.readings.iter().map(payment).collect(),
@@ -383,15 +409,23 @@ fn find_known<'a>(new: Vec<New>, known: &'a [Known], own: &Side) -> Vec<(New, Op
     }
     let mut pairs = Vec::new();
     for (index, new) in new.iter().enumerate() {
-        let payment = new.payment(own.0.as_deref());
-        for &position in by_day.get(&(new.day, Money(new.transaction.amount_minor.into()))).into_iter().flatten() {
+        let own_name = own.0.as_deref();
+        let value_date = new.transaction.value_date.as_deref();
+        let (payment, without_value_date) = (new.payment(value_date, own_name), new.payment(None, own_name));
+        let day_before = new.days_before().map(|(day, _)| day).filter(|day| *day != new.day);
+        let amount = Money(new.transaction.amount_minor.into());
+        let same_days = [Some(new.day), day_before].into_iter().flatten().filter_map(|day| by_day.get(&(day, amount)));
+        for &position in same_days.flatten() {
             let known = &known[position];
-            if known.currency != new.transaction.currency_code {
+            let fits = new.fits(known);
+            if !fits && !new.was_read_as(known) {
                 continue;
             }
-            let readings = known.readings.iter().map(|other| (compare(&payment, other), closeness(&payment, other)));
+            let payment = if fits { &payment } else { &without_value_date };
+            let readings = known.readings.iter().map(|other| (compare(payment, other), closeness(payment, other)));
             if let Some((likeness, closeness)) = readings.max().filter(|best| best.0 != Likeness::Different) {
-                pairs.push(Pair { new: index, known: position, likeness, order: (closeness, !known.deleted) });
+                let order = (closeness, fits, !known.deleted);
+                pairs.push(Pair { new: index, known: position, likeness, order });
             }
         }
     }
@@ -421,6 +455,22 @@ fn insert(connection: &mut SqliteConnection, mut new: NewTransaction, own_is_deb
             insert(&new).map_err(text)
         }
         result => result.map_err(text),
+    }
+}
+
+/// Stores the days and the currency as they are read today. Returns whether that is possible: the table may already have
+/// another one with the same day, amount and IBANs.
+fn put_right(connection: &mut SqliteConnection, id: i32, new: &NewTransaction) -> Result<bool> {
+    let changed = diesel::update(transactions::table.find(id))
+        .set((
+            transactions::booking_date.eq(&new.booking_date),
+            transactions::value_date.eq(&new.value_date),
+            transactions::currency_code.eq(&new.currency_code),
+        ))
+        .execute(connection);
+    match changed {
+        Err(Error::DatabaseError(DatabaseErrorKind::UniqueViolation, _)) => Ok(false),
+        result => result.map(|_| true).map_err(text),
     }
 }
 
@@ -844,6 +894,99 @@ mod tests {
             run(&mut connection, "set_account", json!({ "name": "Bills", "iban": OWN })).unwrap();
             into(&mut connection, "Bills").unwrap();
             assert!(into(&mut connection, "Main").unwrap_err().contains("'Bills'"));
+        }
+    }
+
+    /// Day and value date, oldest first.
+    fn stored_days(connection: &mut SqliteConnection) -> Vec<(String, Option<String>)> {
+        let days = transactions::table.select((transactions::booking_date, transactions::value_date));
+        days.order(transactions::id).load(connection).unwrap()
+    }
+
+    /// Until January 2027, the value date in an MT940 file was stored as the booking day, and the booking day as the value
+    /// date with the year of the other one. A currency that was only in `:60M:` was stored as EUR.
+    #[rstest]
+    #[case::day("2611301202D20,00", "60F:C261201EUR", ("2026-11-30", "2026-12-02", "EUR"), "2026-12-02")]
+    #[case::new_year("2612310102D20,00", "60F:C261201EUR", ("2026-12-31", "2026-01-02", "EUR"), "2027-01-02")]
+    #[case::currency("2612021202D20,00", "60M:C261201USD", ("2026-12-02", "2026-12-02", "EUR"), "2026-12-02")]
+    #[case::both("2611301202D20,00", "60M:C261201USD", ("2026-11-30", "2026-12-02", "EUR"), "2026-12-02")]
+    fn what_was_read_wrongly_before_is_known_and_put_right(
+        #[case] line: &str,
+        #[case] balance: &str,
+        #[case] (day, value_date, currency): (&str, &str, &str),
+        #[case] right_day: &str,
+    ) {
+        let content = format!(
+            ":20:X\n:25:12345678/0000000001\n:{balance}2000,00\n:61:{line}NDDTNONREF\n\
+             :86:105?00LASTSCHRIFT?20Miete?32Hausverwaltung\n-"
+        );
+        let mut connection = database();
+        let known = (
+            transactions::bank_account_id.eq(1),
+            transactions::booking_text.eq("LASTSCHRIFT"),
+            transactions::debtor_iban.eq("12345678/0000000001"),
+            transactions::creditor_name.eq("Hausverwaltung"),
+            transactions::amount_minor.eq(-2000),
+            transactions::currency_code.eq(currency),
+            transactions::booking_date.eq(day),
+            transactions::value_date.eq(value_date),
+        );
+        diesel::insert_into(transactions::table).values(known).execute(&mut connection).unwrap();
+        for updated in [1, 0] {
+            let summary = import_file(&mut connection, content.as_bytes()).unwrap();
+            assert_eq!((counts(&summary), &summary["updated"]), ([1, 0, 1], &json!(updated)), "{summary}");
+            assert_eq!(summary["warnings"], json!([]));
+        }
+        assert_eq!(stored_days(&mut connection)[0].0, right_day);
+        // now other sources recognise it, too
+        let currency = if balance.contains("USD") { "USD" } else { "EUR" };
+        let row = json!([{ "date": right_day, "amount": -20, "currency": currency, "counterparty": "Hausverwaltung" }]);
+        assert_eq!(counts(&import(&mut connection, row)), [1, 0, 1]);
+    }
+
+    /// The days fit, but it is a payment to somebody else.
+    #[test]
+    fn swapped_days_alone_do_not_make_it_the_same_payment() {
+        let mut connection = database();
+        let row = |name: &str, [date, value_date]: [&str; 2]| {
+            let row = json!({ "date": date, "value_date": value_date, "amount": -20, "counterparty": name });
+            json!([row])
+        };
+        import(&mut connection, row("Cinema", ["2026-11-30", "2026-12-02"]));
+        assert_eq!(counts(&import(&mut connection, row("Theatre", ["2026-12-02", "2026-11-30"]))), [1, 1, 0]);
+        assert_eq!(stored_days(&mut connection)[0].0, "2026-11-30");
+    }
+
+    /// The same statement in both formats, with the account as bank code and number, a line without details, and days that
+    /// differ.
+    #[test]
+    fn both_formats_of_a_statement_are_one() {
+        let lines = [
+            ":61:2611301202D50,00NDDTNONREF\n:86:105?00LASTSCHRIFT?20Strom Abschlag?21Vertrag 4711?32Stadtwerke",
+            ":61:2612031203D20,00NMSCNONREF",
+            ":61:2612310102C3100,00NTRFNONREF\n:86:166?00GEHALT?20Lohn?31DE88100900001234567892?32Employer",
+        ];
+        let mt940 = mt940_of("12345678/0000000001", &lines.map(str::to_string));
+        let csv = csv_of(
+            OWN,
+            &[
+                "02.12.2026;30.11.2026;Stadtwerke;;;Lastschrift;Strom Abschlag Vertrag 4711;-50,00;EUR;;;;;",
+                "03.12.2026;03.12.2026;;;;Entgelt;;-20,00;EUR;;;;;",
+                "02.01.2027;31.12.2026;Employer;DE88100900001234567892;;Gehalt;Lohn;3.100,00;EUR;;;;;",
+            ]
+            .map(str::to_string),
+        );
+        for files in [[&mt940, &csv], [&csv, &mt940]] {
+            let mut connection = database();
+            let added = files.map(|file| {
+                let summary = import_file(&mut connection, file.as_bytes()).unwrap();
+                summary["added"].as_i64().unwrap()
+            });
+            assert_eq!(added, [3, 0]);
+            assert_eq!(
+                stored(&mut connection),
+                [("Stadtwerke".to_string(), -5000), (String::new(), -2000), ("Employer".to_string(), 310000)]
+            );
         }
     }
 

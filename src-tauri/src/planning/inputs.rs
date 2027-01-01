@@ -366,7 +366,8 @@ pub struct TransactionsSummary {
     /// Known before: same account, day, amount and currency, and the payee is the same or in doubt. See warnings for the
     /// doubtful ones
     pub already_there: i32,
-    /// Known ones for which own_transfer was changed
+    /// Known ones for which own_transfer was changed, or whose day or currency an older version had read wrongly from an
+    /// MT940 file
     pub updated: i32,
     pub first: Option<Day>,
     pub last: Option<Day>,

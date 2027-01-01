@@ -31,10 +31,10 @@ The format uses tagged lines such as:
 - `:20:` statement reference
 - `:25:` account identification
 - `:28C:` statement number
-- `:60F:` opening balance
+- `:60F:` opening balance (`:60M:` on the next pages of a statement)
 - `:61:` transaction line
 - `:86:` transaction details
-- `:62F:` closing balance
+- `:62F:` closing balance (`:62M:` if another page follows)
 
 A transaction block is separated by a single line containing:
 
@@ -97,8 +97,8 @@ The importer shall extract relevant transaction data from the tagged MTA content
 | `:25:` | Account number / source account |
 | `:61:` | Booking date, value date, debit/credit indicator, amount |
 | `:86:` | Transaction details including type, remittance information, counterpart account, counterpart name |
-| `:60F:` | Opening balance |
-| `:62F:` | Closing balance |
+| `:60F:`, `:60M:` | Opening balance, of the statement or of one of its pages |
+| `:62F:`, `:62M:` | Closing balance, of the statement or of one of its pages |
 
 ## Field Mapping
 
@@ -106,15 +106,15 @@ The following MTA values shall be mapped to the database fields:
 
 | MTA Source | Database Column |
 |------------|-----------------|
-| `:61:` booking date (`YYMMDD`) | `booking_date` |
-| `:61:` value date (`MMDD` or `YYMMDD`) | `value_date` |
+| `:61:` value date, the first one (`YYMMDD`) | `value_date` |
+| `:61:` booking date, the second one (`MMDD`) | `booking_date` |
 | `:61:` amount | `amount_minor` |
-| `:61:` currency inferred from (`:60F:` / `:62F:`) | `currency_code` |
+| `:61:` currency inferred from (`:60F:` / `:60M:` / `:62F:` / `:62M:`) | `currency_code` |
 | `:86:?00...` transaction type text | `booking_text` |
 | `:86:?32...` counterpart name | `creditor_name` |
 | `:86:?31...` counterpart IBAN | `creditor_iban` |
 | `:86:?30...` counterpart BIC | `creditor_bic` |
-| `:86:?2x...SVWZ+...` remittance information | `remittance_information` |
+| `:86:?2x...SVWZ+...`, or the text without such marks | `remittance_information` |
 | *(account context)* | `bank_account_id` | resolved from the linked `bank_accounts` record |
 
 ## Interpretation Rules
@@ -135,18 +135,22 @@ This is usually encoded in `?00`.
 
 ### booking_date and value_date
 
-The `booking_date` field shall be taken from the `:61:` tag (first 6 digits: `YYMMDD`).
+The `value_date` field shall be taken from the first 6 digits of the `:61:` tag (`YYMMDD`).
 
-The `value_date` field shall be taken from the next 4 digits in `:61:` (`MMDD`, year inferred from statement context).
+The `booking_date` field shall be taken from the next 4 digits (`MMDD`). Its year is the one that brings it closest to the
+value date. If these digits are missing, both dates are the same.
 
-Example:
+| `:61:` begins with | `value_date` | `booking_date` |
+|--------------------|--------------|----------------|
+| `2401100110DR46,55` | `2024-01-10` | `2024-01-10` |
+| `2611301202D50,00` | `2026-11-30` | `2026-12-02` |
+| `2612310102D50,00` | `2026-12-31` | `2027-01-02` |
 
-```text
-:61:2401100110DR46,55NDDTKREF+
-```
+A value date that does not exist, such as 30 February for interest, is stored as `NULL`.
 
-- Booking date: `240110` → `2024-01-10`
-- Value date: `0110` → `2024-01-10`
+Until January 2027 the two were mixed up: the first date was stored as the booking date. A migration puts this right for
+everything that a sync has read from MT940 files. What came in through the tool `import_transactions` is put right when the
+same file is imported again; it is recognised and not added twice. In doubt, a warning says so and nothing changes.
 
 The importer shall convert dates to the format:
 
@@ -171,7 +175,8 @@ Rules:
 
 ### currency_code
 
-The `currency_code` field shall be determined from the statement currency in `:60F:` or `:62F:`.
+The `currency_code` field shall be determined from the statement currency in `:60F:` or `:62F:`, or in `:60M:` and `:62M:` if
+the statement has several pages. Without any of them it is `EUR`.
 
 Example:
 
@@ -186,6 +191,10 @@ Currency = `EUR`
 The `remittance_information` field shall be extracted from the `:86:` subfields beginning with `SVWZ+`.
 
 Because bank exports frequently exceed the character limit of a single `?2x` tag, the structured remittance text may arbitrarily overflow into immediate subsequent `?2x` or `?6x` tags (like `?24`, `?25`, up to `?29`) without restating the `SVWZ+` marker. The parser must intelligently capture the initial `SVWZ+` flag and continuously concatenate all subsequent matching tag values blindly in the correct order into one text value until interrupted by a standard trailing tag like `?30` (BIC) or `?31` (IBAN).
+
+Without `SVWZ+`, the text is everything in `?2x` and `?6x` that is not a reference such as `EREF+` or `MREF+`. A field of 27
+characters is full and goes on in the next one; after a shorter one there is a space. An `:86:` without any subfields is stored
+as it is.
 
 ### creditor_name
 
@@ -203,13 +212,9 @@ The `creditor_bic` field shall be extracted from `:86:?30...`.
 
 The source account in `:25:` identifies the account from which the transaction statement originates.
 
-Because `:25:` usually contains a local account number representation instead of a full IBAN, the exact mapping must be defined by the implementation.
-
-Possible handling:
-
-- map `:25:` to the account configured by `bank_account_id`
-- optionally derive `debtor_iban` from account configuration
-- optionally derive `debtor_name` and `debtor_bic` from account metadata rather than from the MTA file itself
+`:25:` usually contains a local account number ("bank code/account number") instead of an IBAN. It is stored in `debtor_iban`
+as it is. The planning tools know that such a number is the account itself, so that incoming money has the right counterparty,
+also if the account has its IBAN.
 
 ## Notes on MTA Subfields
 
@@ -265,7 +270,7 @@ The importer shall apply the following transformations:
 
 ### Date
 
-- Source format in `:61:`: `YYMMDD`
+- Source format in `:61:`: `YYMMDD`, then `MMDD`
 - Target format: `YYYY-MM-DD`
 - Example:
   - source: `240110`
@@ -321,7 +326,8 @@ The importer shall use the following parsing rules for the provided MTA variant:
 4. Lines beginning with `?nn` after `:86:` belong to the same `:86:` content.
 5. `?30`, `?31`, and `?32` shall be parsed as BIC, IBAN, and name of the counterpart if present.
 6. `SVWZ+` content shall be intelligently tracked; once detected, all subsequent `?2x` and `?6x` tag values must be blindly concatenated into the overall remittance text until the end of the tag set or a known entity tag (e.g., `?30`) resets the context.
-7. If `:86:` is missing, the transaction may still be imported with only the data available from `:61:`.
+7. If `:86:` is missing, the transaction is imported with only the data available from `:61:`. An `:86:` that follows another
+   tag than `:61:` is about the whole statement and is left out.
 
 ## Open Questions
 
@@ -330,18 +336,15 @@ The following points should be clarified before implementation:
 1. **How is `bank_account_id` determined?**  
    The target table requires `bank_account_id`, but the MTA file does not directly provide it in a usable database form.
 
-2. **How should `:25:` be mapped?**  
-   The source account may not be given as IBAN, but as bank code/account number.
-
-3. **Should the debtor/creditor roles depend on transaction direction?**  
+2. **Should the debtor/creditor roles depend on transaction direction?**  
    For outgoing transactions (`DR`), the counterpart is usually the creditor.  
    For incoming transactions (`CR`), the counterpart may semantically be the debtor.  
    If a strict accounting model is required, the mapping rules may need to depend on transaction type.
 
-4. **Should duplicate imports be prevented?**  
+3. **Should duplicate imports be prevented?**  
    If the same MTA file is imported twice, should duplicate transactions be inserted or skipped?
 
-5. **Should `balance_after_minor` be populated from MTA data?**  
+4. **Should `balance_after_minor` be populated from MTA data?**  
    The MTA file contains opening (`:60F:`) and closing (`:62F:`) balances per statement block. The balance after each transaction could be derived if needed.
 
 ## Suggested Acceptance Criteria
