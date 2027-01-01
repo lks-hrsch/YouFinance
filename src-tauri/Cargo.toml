@@ -33,7 +33,7 @@ diesel = { version = "2.3.3", features = ["sqlite"] }
 diesel_migrations = { version = "2.3.0", features = ["sqlite"] }
 typeshare = "1.0.4"
 chrono = "0.4.42"
-tokio = { version = "1.48.0", features = ["sync"] }
+tokio = { version = "1.48.0", features = ["sync", "time"] }
 csv = "1.3.1"
 
 [profile.dev]

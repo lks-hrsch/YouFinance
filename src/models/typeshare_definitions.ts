@@ -27,10 +27,34 @@ export interface BankAccountProvider {
 	deleted_at?: string;
 }
 
+/** What the user has to know after a sync. */
+export interface BankAccountSyncReport {
+	/** `bank_connection_id`s that deliver new data only after the user confirms the access again. */
+	needs_confirmation: string[];
+	/** Empty if everything was synced. */
+	messages: string[];
+}
+
 export interface BankAccountWithProvider {
 	bank_account: BankAccount;
 	bank_account_provider: BankAccountProvider;
 	provider_name: string;
+}
+
+export enum BankConnectionStatus {
+	Importing = "importing",
+	Finished = "finished",
+	Cancelled = "cancelled",
+	Failed = "failed",
+}
+
+/** Payload of the `rentablo-connection` event after the user returns from the web form. */
+export interface BankConnectionEvent {
+	status: BankConnectionStatus;
+	/** An existing connection was confirmed again, no new one was added. */
+	is_update: boolean;
+	bank_connection_ids: string[];
+	message?: string;
 }
 
 export interface BankConnectionInfo {
@@ -90,6 +114,8 @@ export interface NewTransaction {
 export interface NewTransactionProvider {
 	transaction_id: number;
 	provider_id: number;
+	/** The provider's own id of the transaction, if it has a stable one. */
+	external_id?: string;
 }
 
 export interface Provider {
@@ -136,6 +162,7 @@ export interface TransactionProvider {
 	provider_id: number;
 	created_at: string;
 	deleted_at?: string;
+	external_id?: string;
 }
 
 export interface TransactionTag {
@@ -154,5 +181,12 @@ export enum BankingProviders {
 	GoCardless = "GoCardless",
 	LocalCSV = "LocalCSV",
 	LocalMTA = "LocalMTA",
+	Rentablo = "Rentablo",
+}
+
+/** Which Rentablo system the user signs in to. Both offer the same wealthAPI. */
+export enum RentabloEnvironment {
+	Sandbox = "sandbox",
+	Production = "production",
 }
 

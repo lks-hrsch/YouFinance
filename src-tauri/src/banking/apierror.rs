@@ -31,7 +31,7 @@ impl fmt::Display for ApiError {
             ApiError::Reqwest(err) => write!(f, "Reqwest Error: {}", err),
             ApiError::Serde(err) => write!(f, "Serde Error: {}", err),
             ApiError::InvalidHeader(err) => write!(f, "Invalid Header Value: {}", err),
-            ApiError::Custom(err) => write!(f, "Custom Error: {}", err),
+            ApiError::Custom(err) => write!(f, "{}", err),
         }
     }
 }

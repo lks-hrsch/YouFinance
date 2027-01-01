@@ -9,6 +9,10 @@ use tauri_plugin_log::log::{info, error};
 use tokio::sync::Mutex;
 
 use crate::{
+    banking::redirect::{
+        parse_redirect,
+        Redirect,
+    },
     commands::*,
     database::DatabaseState,
 };
@@ -44,6 +48,9 @@ pub fn run() {
             add_local_mta_account,
             delete_bank_account,
             open_account_directory,
+            sign_in_to_rentablo,
+            search_rentablo_banks,
+            confirm_rentablo_connection,
         ])
         .setup(|app| {
             let path_database = app.path().app_data_dir()?.join("database.sqlite");
@@ -53,17 +60,17 @@ pub fn run() {
             database_state.run_migrations();
             app.manage(Mutex::new(database_state));
 
-            // Start a background listener for GoCardless redirects
+            // Start a background listener for redirects after a bank was connected
             let handle = app.handle().clone();
             tauri::async_runtime::spawn(async move {
                 let listener = match tokio::net::TcpListener::bind("127.0.0.1:8888").await {
                     Ok(l) => l,
                     Err(e) => {
-                        error!("Failed to bind GoCardless redirect listener: {}", e);
+                        error!("Failed to bind redirect listener: {}", e);
                         return;
                     }
                 };
-                info!("GoCardless redirect listener started on 127.0.0.1:8888");
+                info!("Bank redirect listener started on 127.0.0.1:8888");
 
                 loop {
                     if let Ok((mut socket, _)) = listener.accept().await {
@@ -72,17 +79,21 @@ pub fn run() {
                             let mut buffer = [0; 1024];
                             if let Ok(n) = tokio::io::AsyncReadExt::read(&mut socket, &mut buffer).await {
                                 let request = String::from_utf8_lossy(&buffer[..n]);
-                                if let Some(start) = request.find("ref=") {
-                                    let rest = &request[start + 4..];
-                                    let end = rest.find(' ').unwrap_or(rest.len());
-                                    let ref_id = &rest[..end];
-                                    let ref_id = ref_id.split('&').next().unwrap_or(ref_id);
+                                let Some(redirect) = parse_redirect(&request) else { return };
 
-                                    info!("Captured GoCardless redirect with ref: {}", ref_id);
-                                    let _ = handle_clone.emit("gocardless-redirect", ref_id);
+                                let response = "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n\r\n<html><body><h1>Back to YouFinance</h1><p>You can close this tab and return to the app.</p></body></html>";
+                                let _ = tokio::io::AsyncWriteExt::write_all(&mut socket, response.as_bytes()).await;
+                                drop(socket);
 
-                                    let response = "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n\r\n<html><body><h1>Success!</h1><p>You can close this tab and return to the app.</p></body></html>";
-                                    let _ = tokio::io::AsyncWriteExt::write_all(&mut socket, response.as_bytes()).await;
+                                match redirect {
+                                    Redirect::GoCardless { reference } => {
+                                        info!("Captured GoCardless redirect with ref: {}", reference);
+                                        let _ = handle_clone.emit("gocardless-redirect", reference);
+                                    }
+                                    Redirect::Rentablo(redirect) => {
+                                        info!("Captured Rentablo redirect");
+                                        finish_rentablo_web_form(handle_clone, redirect).await;
+                                    }
                                 }
                             }
                         });

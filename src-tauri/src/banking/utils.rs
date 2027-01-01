@@ -15,3 +15,11 @@ pub fn normalize_date(date_str: &str) -> String {
 pub fn none_if_empty(s: Option<String>) -> Option<String> {
     s.filter(|v| !v.trim().is_empty())
 }
+
+/// Uppercase and without spaces. `None` for anything else than an IBAN, such as the
+/// `bank code/account number` in MTA files.
+pub fn normalize_iban(iban: Option<&str>) -> Option<String> {
+    let iban: String = iban?.split_whitespace().collect::<String>().to_uppercase();
+    let has_country = iban.len() > 2 && iban.chars().take(2).all(|letter| letter.is_ascii_alphabetic());
+    has_country.then_some(iban)
+}

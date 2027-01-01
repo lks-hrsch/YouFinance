@@ -10,6 +10,9 @@ Welcome to the YouFinance documentation directory. This folder contains structur
 - **[Loading MTA (MT940) Data into Database](./features/load-mta-data-into-database.md)**
   - A highly detailed specification for parsing standard `.mta` / `MT940` formats. Includes structured details detailing parser mappings for (`:61:`, `:86:`) markers, block-level configurations, and subfield (`?2x`) continuity rules. Addresses critical structural variations such as multiple-transaction blocks and fragmented remittance concatenation logic.
 
+- **[Loading Live Data via Rentablo into Database](./features/load-live-data-via-rentablo-into-database.md)**
+  - Documents the Rentablo (wealthAPI) integration: sign-in, bank connection through the web form, renewed bank permissions, sync, field mapping, and deduplication by transaction id.
+
 - **[Loading Live Data via GoCardless into Database](./features/load-live-data-via-gocardless-into-database.md)**
   - Documents the GoCardless Bank Account Data API integration: two-phase bank connection flow (requisitions), authentication, transaction sync commands, field mapping, and deduplication strategy.
 
@@ -35,6 +38,16 @@ For GoCardless provider, the config_json is:
 {
     "secret_id": "secret_id",
     "secret_key": "secret_key"
+}
+```
+
+For Rentablo provider, the config_json is:
+
+```json
+{
+    "environment": "sandbox",
+    "refresh_token": "refresh_token",
+    "user": "user_name"
 }
 ```
 
@@ -124,6 +137,7 @@ erDiagram
     TRANSACTION_PROVIDERS {
         int transaction_id PK, FK
         int provider_id PK, FK
+        string external_id
         string created_at
         string deleted_at
     }
@@ -135,6 +149,6 @@ The `TRANSACTION_PROVIDERS` table links each imported transaction to the provide
 
 ### Schema Constraints and Notes
 
-- **UNIQUE Constraint**: The `TRANSACTIONS` table has a UNIQUE constraint on (bank_account_id, booking_date, amount_minor, currency_code, debtor_iban, creditor_iban) to prevent duplicate transactions from being imported multiple times.
+- **Duplicates**: `TRANSACTIONS` has no UNIQUE constraint, because two real payments can share date, amount and IBANs. The sync compares them instead. `TRANSACTION_PROVIDERS` is UNIQUE on (provider_id, external_id) for providers with a stable transaction id, currently Rentablo.
 - **Soft Deletes**: The `deleted_at` field is present in all tables but is currently scaffolded and not yet activated. In the future, this will enable soft deletion (marking records as deleted without removing them) for audit and recovery purposes.
 - **Amount Storage**: Monetary amounts are stored as `int` (32-bit integer) in minor units (e.g., cents for EUR). This supports values up to ±21.4 million EUR, which is appropriate for personal finance applications.

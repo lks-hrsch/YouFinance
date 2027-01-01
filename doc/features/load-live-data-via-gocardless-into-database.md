@@ -391,12 +391,11 @@ GoCardless `transactionId` is not stored in the database. Deduplication is perfo
 
 - `booking_date`
 - `amount_minor`
-- `bank_account_id`
-- `debtor_iban` (or `IS NULL`)
-- `creditor_iban` (or `IS NULL`)
-- `remittance_information` (or `IS NULL`)
+- `debtor_iban` and `creditor_iban` (`NULL` equals `NULL`)
 
-The manual null-matching is necessary because SQLite UNIQUE constraints do not correctly handle `NULL` values.
+If neither IBAN is known, payments of other providers only match within the same account.
+
+Two equal payments on one day are therefore still stored once. Rentablo avoids this with its transaction ids.
 
 ---
 

@@ -26,10 +26,16 @@ pub async fn get_banking_providers(database_state: State<'_, Mutex<DatabaseState
     use crate::schema::providers::dsl::*;
 
     let connection = &mut database_state.lock().await.connection();
-    let p: Vec<Provider> = providers
+    let mut p: Vec<Provider> = providers
         .select(Provider::as_select())
         .load(connection)
         .map_err(|e| format!("Error loading providers: {}", e))?;
+
+    // The user interface never needs the Rentablo token.
+    for provider in p.iter_mut().filter(|provider| provider.name == BankingProviders::Rentablo.to_string()) {
+        let config: serde_json::Value = serde_json::from_str(&provider.config_json).unwrap_or_default();
+        provider.config_json = serde_json::json!({ "environment": config["environment"] }).to_string();
+    }
 
     Ok(p)
 }
@@ -108,6 +114,12 @@ pub async fn delete_banking_provider(
     for bank_account_id in provider_accounts {
         crate::commands::bank_accounts::delete_bank_account_internal(&mut connection, bank_account_id)?;
     }
+
+    // Transactions of other providers may still be linked to this one
+    use crate::schema::transaction_providers::dsl as tp_dsl;
+    diesel::delete(tp_dsl::transaction_providers.filter(tp_dsl::provider_id.eq(provider_id)))
+        .execute(&mut connection)
+        .map_err(|e| format!("Error deleting transaction providers: {}", e))?;
 
     diesel::delete(providers.filter(id.eq(provider_id)))
         .execute(&mut connection)
