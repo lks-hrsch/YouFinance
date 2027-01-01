@@ -10,23 +10,37 @@ const PAST_MONTHS = 6;
 const COMING_MONTHS = 12;
 
 /** The days from which this version of an item can change: its own start, or the first day of a later month. */
-export function changeDays({
-  valid_from: start,
-  valid_to: end,
-}: Partial<BudgetItem>): Day[] {
-  const earliest = addMonths(today().slice(0, 7), -PAST_MONTHS);
+export function changeDays(
+  { valid_from: start, valid_to: end }: Partial<BudgetItem>,
+  /** A day that has to be among them, even if it is long ago */
+  since?: Day
+): Day[] {
+  const usual = addMonths(today().slice(0, 7), -PAST_MONTHS);
+  const earliest = since?.slice(0, 7) < usual ? since.slice(0, 7) : usual;
   const startIsNear = start >= `${earliest}-01`;
   const from = startIsNear ? start.slice(0, 7) : earliest;
-  const firstDays = Array.from(
-    { length: PAST_MONTHS + COMING_MONTHS },
-    (_, index) => `${addMonths(from, index)}-01`
-  ).filter((day) => !(day <= start || day > end));
+  const until = addMonths(
+    from > usual ? from : usual,
+    PAST_MONTHS + COMING_MONTHS
+  );
+  const firstDays: Day[] = [];
+  for (let month = from; month < until; month = addMonths(month, 1)) {
+    const day = `${month}-01`;
+    if (!(day <= start || day > end)) {
+      firstDays.push(day);
+    }
+  }
   return startIsNear ? [start, ...firstDays] : firstDays;
 }
 
 /** A new price usually starts next month, one that is still to come with its own first day. */
 export function usualChange(days: Day[]): Day | undefined {
   return days.find((day) => day > today()) ?? days.at(-1);
+}
+
+/** The change that was booked first on a day starts with its month, or with this version of the item. */
+export function changeOn(days: Day[], since: Day): Day | undefined {
+  return days.findLast((day) => day <= since) ?? days[0];
 }
 
 interface ChangeFromProps {
@@ -51,7 +65,7 @@ export default function ChangeFrom({
   value,
 }: ChangeFromProps) {
   const name = useId();
-  const [day, setDay] = useState(value);
+  const [day, setDay] = useState(value ?? usualChange(days));
   return (
     <fieldset
       className={cn(

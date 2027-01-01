@@ -37,6 +37,11 @@ export function euro(value?: Money): string {
   return unit(value, cents.format, "€");
 }
 
+/** 1,234.56 €, or 1,234.56 USD: a transaction keeps the currency of its bank */
+export function money(value: Money | undefined, currency = "EUR"): string {
+  return unit(value, cents.format, currency === "EUR" ? "€" : currency);
+}
+
 /** 1,235 €, where the cents do not matter */
 export function roundEuro(value?: Money): string {
   return unit(value, whole.format, "€");
@@ -138,6 +143,18 @@ export function date(day?: Day, withoutYear?: number): string {
   const [year, month, number] = day.split("-").map(Number);
   const short = `${number} ${monthName(month)}`;
   return year === withoutYear ? short : `${short} ${year}`;
+}
+
+const ordinals = new Intl.PluralRules("en-US", { type: "ordinal" });
+const ENDINGS: Partial<Record<Intl.LDMLPluralRule, string>> = {
+  few: "rd",
+  one: "st",
+  two: "nd",
+};
+
+/** 2 becomes 2nd */
+export function ordinal(value: number): string {
+  return value + (ENDINGS[ordinals.select(value)] ?? "th");
 }
 
 function pad(value: number) {

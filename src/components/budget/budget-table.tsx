@@ -3,9 +3,10 @@
 import { Plus, ShieldCheck, TriangleAlert } from "lucide-react";
 import type { ReactNode } from "react";
 import Amount from "@/components/shared/amount";
+import DueDate from "@/components/shared/due-date";
 import Status from "@/components/shared/status";
 import { Button } from "@/components/ui/button";
-import { date, percent, plain } from "@/lib/format";
+import { percent, plain, today } from "@/lib/format";
 import { COST_COLORS, interval, SAVING_COLOR } from "@/lib/labels";
 import { cn } from "@/lib/utils";
 import {
@@ -15,6 +16,7 @@ import {
   ItemKind,
   type Money,
 } from "@/models/typeshare_definitions";
+import BookedRemark from "./booked-amount";
 
 interface BudgetTableProps {
   budget: BudgetView;
@@ -34,7 +36,12 @@ export default function BudgetTable({
 }: BudgetTableProps) {
   const { totals } = budget;
   const year = Number(budget.month.slice(0, 4));
-  const section = { onEdit, year };
+  const section = {
+    // the transactions are compared with the plan of today
+    isNow: budget.month === today().slice(0, 7),
+    onEdit,
+    year,
+  };
 
   return (
     <div className="@container">
@@ -165,7 +172,11 @@ function ColumnNames() {
           <ShieldCheck aria-hidden className="mx-auto size-3.5" />
           <span className="sr-only">Covered by the emergency fund</span>
         </th>
-        <th className={cn(cell, "rounded-tr-lg pr-4 text-right")} scope="col">
+        <th
+          className={cn(cell, "rounded-tr-lg pr-4 text-right")}
+          scope="col"
+          title="With the sign of a bank: not entered, but taken from the transactions"
+        >
           Next due
         </th>
       </tr>
@@ -175,6 +186,7 @@ function ColumnNames() {
 
 interface SectionProps {
   color: string;
+  isNow: boolean;
   lines: BudgetLine[];
   onAdd?: () => void;
   onEdit: (line: BudgetLine) => void;
@@ -186,6 +198,7 @@ interface SectionProps {
 
 function Section({
   color,
+  isNow,
   lines,
   onAdd,
   onEdit,
@@ -236,89 +249,129 @@ function Section({
         </td>
       </tr>
       {lines.map((line) => (
-        <ItemRow key={line.id} line={line} onEdit={onEdit} year={year} />
+        <ItemRow
+          isNow={isNow}
+          key={line.id}
+          line={line}
+          onEdit={onEdit}
+          year={year}
+        />
       ))}
     </tbody>
   );
 }
 
+/** The transactions do not fit the plan: another amount, or nothing at all. */
+function differs({ booked }: BudgetLine): boolean {
+  return (
+    booked !== undefined &&
+    (booked.ended ||
+      booked.missing_since !== undefined ||
+      booked.planned_amount !== undefined)
+  );
+}
+
 function ItemRow({
+  isNow,
   line,
   onEdit,
   year,
 }: {
+  isNow: boolean;
   line: BudgetLine;
   onEdit: (line: BudgetLine) => void;
   year: number;
 }) {
-  const { item } = line;
-  const cell = "border-b border-border/60 px-2 py-[5px]";
+  const { booked, item } = line;
+  const hasRemark = isNow && differs(line);
+  const cell = cn("px-2 py-[5px]", !hasRemark && "border-border/60 border-b");
   const remark = item.paid_by ? `paid by ${item.paid_by}` : item.note;
   return (
-    // the name is the button, the row only makes it larger
-    <tr
-      className="cursor-pointer last:*:border-b-0 hover:bg-accent/70"
-      onClick={() => onEdit(line)}
-    >
-      <td className={cn(cell, "pl-4")}>
-        <button
-          className="rounded-sm text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
-          type="button"
-        >
-          {item.name}
-        </button>
-        {remark && (
-          <span
-            className="line-clamp-2 text-muted-foreground text-xs"
-            title={remark}
+    <>
+      {/* the name is the button, the row only makes it larger */}
+      <tr
+        className="cursor-pointer last:*:border-b-0 hover:bg-accent/70"
+        onClick={() => onEdit(line)}
+      >
+        <td className={cn(cell, "pl-4")}>
+          <button
+            className="rounded-sm text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            type="button"
           >
-            {remark}
-          </span>
-        )}
-      </td>
-      <td className={cn(cell, "text-right font-semibold")}>
-        <Amount value={line.monthly_share} />
-      </td>
-      <td
-        className={cn(cell, WIDE, "text-right text-muted-foreground")}
-        title={item.shared_with && `Shared with: ${item.shared_with}`}
-      >
-        {item.split_by > 1 ? plain(item.split_by) : ""}
-      </td>
-      <td
-        className={cn(
-          cell,
-          MIDDLE,
-          "whitespace-nowrap",
-          item.interval_months === 1 && "text-muted-foreground"
-        )}
-      >
-        {interval(item.interval_months)}
-      </td>
-      <td className={cn(cell, WIDE, "text-right text-muted-foreground")}>
-        <Amount value={item.amount} />
-      </td>
-      <td className={cn(cell, MIDDLE, "text-muted-foreground")}>{item.pot}</td>
-      <td className={cn(cell, WIDE, "text-center")}>
-        {item.covered_by_emergency_fund && (
-          <>
-            <ShieldCheck
-              aria-hidden
-              className="mx-auto size-3.5 text-muted-foreground"
+            {item.name}
+          </button>
+          {remark && (
+            <span
+              className="line-clamp-2 text-muted-foreground text-xs"
+              title={remark}
+            >
+              {remark}
+            </span>
+          )}
+        </td>
+        <td className={cn(cell, "text-right font-semibold")}>
+          <Amount value={line.monthly_share} />
+        </td>
+        <td
+          className={cn(cell, WIDE, "text-right text-muted-foreground")}
+          title={item.shared_with && `Shared with: ${item.shared_with}`}
+        >
+          {item.split_by > 1 ? plain(item.split_by) : ""}
+        </td>
+        <td
+          className={cn(
+            cell,
+            MIDDLE,
+            "whitespace-nowrap",
+            item.interval_months === 1 && "text-muted-foreground"
+          )}
+        >
+          {interval(item.interval_months)}
+        </td>
+        <td className={cn(cell, WIDE, "text-right text-muted-foreground")}>
+          <Amount value={item.amount} />
+        </td>
+        <td className={cn(cell, MIDDLE, "text-muted-foreground")}>
+          {item.pot}
+        </td>
+        <td className={cn(cell, WIDE, "text-center")}>
+          {item.covered_by_emergency_fund && (
+            <>
+              <ShieldCheck
+                aria-hidden
+                className="mx-auto size-3.5 text-muted-foreground"
+              />
+              <span className="sr-only">yes</span>
+            </>
+          )}
+        </td>
+        <td
+          className={cn(
+            cell,
+            "whitespace-nowrap pr-4 text-right text-muted-foreground tabular-nums"
+          )}
+        >
+          {line.next_due && (
+            <DueDate
+              booked={booked}
+              day={line.next_due}
+              fromTransactions={!item.due_date}
+              withoutYear={year}
             />
-            <span className="sr-only">yes</span>
-          </>
-        )}
-      </td>
-      <td
-        className={cn(
-          cell,
-          "whitespace-nowrap pr-4 text-right text-muted-foreground tabular-nums"
-        )}
-      >
-        {line.next_due && date(line.next_due, year)}
-      </td>
-    </tr>
+          )}
+        </td>
+      </tr>
+      {hasRemark && (
+        <tr className="last:*:border-b-0">
+          <td
+            className="border-border/60 border-b px-4 pt-0.5 pb-2 text-xs"
+            colSpan={8}
+          >
+            <BookedRemark line={line} />
+          </td>
+        </tr>
+      )}
+    </>
   );
 }
 

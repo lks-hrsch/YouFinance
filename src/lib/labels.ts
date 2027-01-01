@@ -3,9 +3,12 @@ import {
   CostType,
   Debit,
   ItemKind,
+  MatchedBy,
   Metric,
+  type RecurringPayment,
   SecurityKind,
 } from "@/models/typeshare_definitions";
+import { longMonth, ordinal } from "./format";
 
 function options<Value extends string>(labels: Record<Value, string>) {
   return (Object.keys(labels) as Value[]).map((value) => ({
@@ -87,3 +90,31 @@ export function interval(months: number): string {
   }
   return INTERVALS[months] ?? `${months} months`;
 }
+
+/** every month, every 3 months, every year */
+export function every(months: number): string {
+  if (months === 1) {
+    return "every month";
+  }
+  return months === 12 ? "every year" : `every ${interval(months)}`;
+}
+
+/** When a payment comes back: every month, around the 2nd */
+export function rhythm({
+  day,
+  interval_months,
+  last,
+}: Pick<RecurringPayment, "day" | "interval_months" | "last">): string {
+  if (interval_months >= 12) {
+    return `${every(interval_months)}, in ${longMonth(last.slice(0, 7)).split(" ")[0]}`;
+  }
+  return `${every(interval_months)}, ${day === 31 ? "at the end" : `around the ${ordinal(day)}`}`;
+}
+
+/** Why a payment and an item of the budget belong together */
+export const MATCHED_BY: Record<MatchedBy, string> = {
+  [MatchedBy.Payee]: "it is what the item is recognised by",
+  [MatchedBy.Name]: "the name of the item fits",
+  [MatchedBy.Word]: "one word of the name, the amount and the rhythm fit",
+  [MatchedBy.Amount]: "the amount and the rhythm fit, and nothing else does",
+};

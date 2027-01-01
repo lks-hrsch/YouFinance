@@ -1,19 +1,28 @@
 "use client";
 
+import { ConfirmButton } from "@/components/recurring/open-questions";
+import { useRecognise } from "@/components/recurring/recognise";
 import Amount from "@/components/shared/amount";
+import DueDate from "@/components/shared/due-date";
 import LinkButton from "@/components/shared/link-button";
 import Panel from "@/components/shared/panel";
 import { Empty } from "@/components/shared/states";
 import Status from "@/components/shared/status";
 import { date, euro, plain } from "@/lib/format";
+import { every } from "@/lib/labels";
 import { cn } from "@/lib/utils";
-import type { ReserveView } from "@/models/typeshare_definitions";
+import type {
+  Candidate,
+  OpenItem,
+  ReserveGap,
+  ReserveView,
+} from "@/models/typeshare_definitions";
 
 /** Target and balance of the bills account in one sentence each. Also used on the overview. */
 export function ReserveSummary({ reserve }: { reserve: ReserveView }) {
   const known = reserve.target !== undefined;
   return (
-    <div className="space-y-2">
+    <div className="grid gap-2">
       <dl className="grid grid-cols-2 gap-x-6">
         <div>
           <dt className="text-muted-foreground text-xs">
@@ -58,15 +67,37 @@ export function ReserveSummary({ reserve }: { reserve: ReserveView }) {
   );
 }
 
+/** A payment the missing date could come from, said in words. */
+function suggestion({
+  account,
+  amount,
+  interval_months,
+  last,
+  payee,
+  reason,
+}: Candidate): string {
+  const often = interval_months ? ` ${every(interval_months)}, last` : " on";
+  return `Is it ${payee}, ${euro(amount)}${often} ${date(last)}, ${account}? (${reason})`;
+}
+
 interface BillsAccountProps {
   onEditItem: (id: number) => void;
+  /** Items whose payments are not known for certain */
+  open?: OpenItem[];
   reserve: ReserveView;
 }
 
 export default function BillsAccount({
   onEditItem,
+  open = [],
   reserve,
 }: BillsAccountProps) {
+  const recognise = useRecognise();
+  /** With the first thing that is missing for an item */
+  const candidateFor = (gap: ReserveGap) =>
+    reserve.missing.find((other) => other.id === gap.id) === gap
+      ? open.find((item) => item.id === gap.id)?.candidates[0]
+      : undefined;
   const head = "px-2 py-2 font-medium text-muted-foreground text-xs";
   const cell = "border-t px-2 py-1.5";
   const othersPay = reserve.items.some((item) => item.paid_by_others_before);
@@ -83,28 +114,44 @@ export default function BillsAccount({
       flush
       title={reserve.account ?? "Bills account"}
     >
-      <div className="px-4 pb-4">
+      <div className="space-y-3 px-4 pb-4">
         <ReserveSummary reserve={reserve} />
+        {recognise.note}
       </div>
       {reserve.missing.length > 0 && (
         <div className="border-t px-4 py-3 text-[13px]">
           <h3 className="mb-1 font-semibold">Missing</h3>
           <ul className="space-y-1">
-            {reserve.missing.map((gap) => (
-              <li key={`${gap.name}: ${gap.problem}`}>
-                {gap.id === undefined ? (
-                  <span className="font-medium">{gap.name}</span>
-                ) : (
-                  <LinkButton
-                    className="font-medium underline"
-                    onClick={() => onEditItem(gap.id)}
-                  >
-                    {gap.name}
-                  </LinkButton>
-                )}
-                : {gap.problem}
-              </li>
-            ))}
+            {reserve.missing.map((gap) => {
+              const candidate = candidateFor(gap);
+              return (
+                <li key={`${gap.name}: ${gap.problem}`}>
+                  {gap.id === undefined ? (
+                    <span className="font-medium">{gap.name}</span>
+                  ) : (
+                    <LinkButton
+                      className="font-medium underline"
+                      onClick={() => onEditItem(gap.id)}
+                    >
+                      {gap.name}
+                    </LinkButton>
+                  )}
+                  : {gap.problem}
+                  {candidate && (
+                    <span className="mt-1 mb-2 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 rounded-md bg-muted/60 px-2 py-1.5">
+                      <span className="min-w-0 flex-1 basis-64">
+                        {suggestion(candidate)}
+                      </span>
+                      <ConfirmButton
+                        candidate={candidate}
+                        item={{ id: gap.id, name: gap.name }}
+                        recognise={recognise}
+                      />
+                    </span>
+                  )}
+                </li>
+              );
+            })}
           </ul>
         </div>
       )}
@@ -168,7 +215,10 @@ export default function BillsAccount({
                       "whitespace-nowrap text-right tabular-nums"
                     )}
                   >
-                    {date(item.due)}
+                    <DueDate
+                      day={item.due}
+                      fromTransactions={item.due_from_transactions}
+                    />
                   </td>
                   <td className={cn(cell, "whitespace-nowrap text-right")}>
                     <span className="text-muted-foreground tabular-nums">

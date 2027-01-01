@@ -1,7 +1,7 @@
 "use client";
 
 import { Plus } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import BillsAccount from "@/components/budget/bills-account";
 import BudgetTable from "@/components/budget/budget-table";
 import ItemEditor, { type Editing } from "@/components/budget/item-editor";
@@ -15,6 +15,7 @@ import { Loaded } from "@/components/shared/states";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { today } from "@/lib/format";
+import { useTab } from "@/lib/tabs";
 import { useTool } from "@/lib/tools";
 import { ItemKind, type Month } from "@/models/typeshare_definitions";
 
@@ -25,19 +26,11 @@ const TABS = {
 };
 
 export default function BudgetPage() {
-  const [tab, setTab] = useState("plan");
+  const [tab, setTab] = useTab(TABS, "plan");
   const [month, setMonth] = useState<Month>(() => today().slice(0, 7));
   const [editing, setEditing] = useState<Editing>();
   const edit = (id: number, inMonth = month) =>
     setEditing({ id, month: inMonth });
-
-  // other pages link to a tab, e.g. /budget#bills
-  useEffect(() => {
-    const linked = window.location.hash.slice(1);
-    if (linked in TABS) {
-      setTab(linked);
-    }
-  }, []);
 
   return (
     <>
@@ -143,6 +136,7 @@ function TransfersTab({ month }: { month: Month }) {
 function BillsTab({ month, onEdit }: TabProps) {
   const reserve = useTool("reserve_target", {});
   const costs = useTool("yearly_costs", { month });
+  const recurring = useTool("recurring_payments", {});
   return (
     <div className="grid gap-4">
       <div className="grid items-start gap-4 lg:grid-cols-2">
@@ -150,6 +144,7 @@ function BillsTab({ month, onEdit }: TabProps) {
           {(data) => (
             <BillsAccount
               onEditItem={(id) => onEdit(id, data.date.slice(0, 7))}
+              open={recurring.data?.items_without_transactions}
               reserve={data}
             />
           )}

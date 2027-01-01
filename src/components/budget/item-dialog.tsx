@@ -10,13 +10,22 @@ import {
   TextField,
 } from "@/components/shared/fields";
 import FormDialog from "@/components/shared/form-dialog";
+import Status from "@/components/shared/status";
 import { changes } from "@/lib/changes";
-import { euro } from "@/lib/format";
-import { COST_TYPES, DEBITS, ITEM_KINDS } from "@/lib/labels";
+import { date, euro } from "@/lib/format";
+import {
+  COST_TYPES,
+  DEBITS,
+  every,
+  ITEM_KINDS,
+  MATCHED_BY,
+} from "@/lib/labels";
 import { callTool } from "@/lib/tools";
 import {
+  type Booked,
   type BudgetItem,
   CostType,
+  type Day,
   Debit,
   ItemKind,
 } from "@/models/typeshare_definitions";
@@ -26,19 +35,20 @@ import EndOrDelete from "./end-or-delete";
 /** What decides my share: changing it would also change past months. */
 const COST_FIELDS = ["amount", "interval_months", "split_by", "paid_by"];
 
-const INTERVALS = [
-  { label: "every month", value: 1 },
-  { label: "every 3 months", value: 3 },
-  { label: "every 6 months", value: 6 },
-  { label: "every year", value: 12 },
-];
+const INTERVALS = [1, 3, 6, 12];
 
 interface ItemDialogProps {
   areas: string[];
+  /** What the transactions say about the item. It is only shown, never stored */
+  booked?: Booked;
   /** Leave out to create an item */
   id?: number;
   item: Partial<BudgetItem>;
+  /** From the due date entered, or else from the transactions */
+  nextDue?: Day;
   onClose: () => void;
+  /** Recurring payments that belong to no item yet */
+  payees: string[];
   pots: string[];
 }
 
@@ -68,13 +78,51 @@ function tidy(item: Partial<BudgetItem>): Partial<BudgetItem> {
   };
 }
 
+/** A due date only has to be entered if the transactions do not show it. */
+function dueHint(
+  item: Partial<BudgetItem>,
+  draft: Partial<BudgetItem>,
+  nextDue?: Day
+): string {
+  if (draft.due_date) {
+    return "Any known date, it repeats";
+  }
+  return nextDue && !item.due_date
+    ? `Can stay empty: ${date(nextDue)}, from the transactions`
+    : "Can stay empty if the transactions show it";
+}
+
+function debitHint(booked?: Booked): string | undefined {
+  const shown = DEBITS.find(({ value }) => value === booked?.debit);
+  return shown && `From the transactions: ${shown.label.toLowerCase()}`;
+}
+
+function foundHint(booked?: Booked): string {
+  return booked
+    ? `Finds ${booked.payee}, last ${date(booked.last)} with ${euro(booked.amount)}: ${MATCHED_BY[booked.matched_by]}.`
+    : "Finds no transactions so far.";
+}
+
+/** What an item is recognised by is only worth something if it finds its payments. */
+async function problemWith(id: number): Promise<string | undefined> {
+  const { items_without_transactions } = await callTool(
+    "recurring_payments",
+    {}
+  );
+  return items_without_transactions.find((open) => open.id === id)?.problem;
+}
+
 export default function ItemDialog({
   areas,
+  booked,
   id,
   item,
+  nextDue,
   onClose,
+  payees,
   pots,
 }: ItemDialogProps) {
+  const [problem, setProblem] = useState<string>();
   const [draft, setDraft] = useState(item);
   const [days] = useState(() => changeDays(item));
   const [from, setFrom] = useState(() => usualChange(days));
@@ -87,25 +135,43 @@ export default function ItemDialog({
     !isNew && COST_FIELDS.some((field) => Object.hasOwn(changed, field));
   const isExpense = draft.kind === ItemKind.Expense;
   const shared = isShared(draft);
-  const intervals = INTERVALS.some(
-    ({ value }) => value === item.interval_months
-  )
-    ? INTERVALS
-    : [
-        ...INTERVALS,
-        {
-          label: `every ${item.interval_months} months`,
-          value: item.interval_months,
-        },
-      ];
+  const intervals = [...new Set([...INTERVALS, item.interval_months])].sort(
+    (a, b) => a - b
+  );
 
-  const save = () =>
-    callTool("set_budget_item", {
+  const save = async () => {
+    const saved = await callTool("set_budget_item", {
       ...(isNew ? tidy(draft) : changed),
       // from its first day on it is the same version with another amount
       change_from: asksWhen && from !== item.valid_from ? from : undefined,
       id,
     });
+    const isAsked = draft.payee && (isNew || Object.hasOwn(changed, "payee"));
+    const found = isAsked && (await problemWith(saved.id));
+    if (found) {
+      setProblem(found);
+      return false;
+    }
+  };
+
+  if (problem) {
+    return (
+      <FormDialog
+        cancel={false}
+        className="sm:max-w-md"
+        onClose={onClose}
+        onSubmit={() => Promise.resolve()}
+        submit="Close"
+        title={`${draft.name} is saved`}
+      >
+        <Status className="text-sm" state="warning">
+          But its payments are not found by “{draft.payee}”: {problem}. All
+          words have to occur in the payee or the text of a transaction. Look it
+          up under Transactions and change it here.
+        </Status>
+      </FormDialog>
+    );
+  }
 
   return (
     <FormDialog
@@ -154,12 +220,12 @@ export default function ItemDialog({
           className="sm:col-span-2"
           label="How often"
           onChange={(interval_months) => set({ interval_months })}
-          options={intervals}
+          options={intervals.map((value) => ({ label: every(value), value }))}
           value={draft.interval_months}
         />
         <DateField
           className="sm:col-span-2"
-          hint="Any known date, it repeats"
+          hint={dueHint(item, draft, nextDue)}
           label="Due on"
           onChange={(due_date) => set({ due_date })}
           value={draft.due_date}
@@ -174,6 +240,20 @@ export default function ItemDialog({
             value={from}
           />
         )}
+        <TextField
+          className="sm:col-span-6"
+          hint={
+            <>
+              Payee, IBAN or words from the text of the transactions, if the
+              name is not enough. A semicolon separates alternatives.{" "}
+              {!isNew && foundHint(booked)}
+            </>
+          }
+          label="Recognise by"
+          onChange={(payee) => set({ payee })}
+          suggestions={payees}
+          value={draft.payee}
+        />
         <TextField
           className={isExpense ? "sm:col-span-2" : "sm:col-span-3"}
           hint="e.g. housing, mobility, pets"
@@ -256,6 +336,7 @@ export default function ItemDialog({
               />
               <ChoiceField
                 className="sm:col-span-2"
+                hint={debitHint(booked)}
                 label="What leaves my account"
                 none="Not known"
                 onChange={(debit) => set({ debit })}

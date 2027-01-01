@@ -1,5 +1,6 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
+import { cn } from "@/lib/utils";
 
 interface TileProps {
   children?: ReactNode;
@@ -36,9 +37,21 @@ export default function Tile({ children, href, label, value }: TileProps) {
 }
 
 /** Tiles side by side, separated by hairlines. */
-export function Tiles({ children }: { children: ReactNode }) {
+export function Tiles({
+  children,
+  className = "grid-cols-2 sm:grid-cols-3 lg:grid-cols-6",
+}: {
+  children: ReactNode;
+  /** Number of columns, so that no tile is missing at the end */
+  className?: string;
+}) {
   return (
-    <div className="grid grid-cols-2 gap-px overflow-hidden rounded-lg border bg-border sm:grid-cols-3 lg:grid-cols-6">
+    <div
+      className={cn(
+        "grid gap-px overflow-hidden rounded-lg border bg-border",
+        className
+      )}
+    >
       {children}
     </div>
   );

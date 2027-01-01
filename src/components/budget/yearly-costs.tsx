@@ -2,10 +2,11 @@
 
 import { useState } from "react";
 import Amount from "@/components/shared/amount";
+import DueDate from "@/components/shared/due-date";
 import LinkButton from "@/components/shared/link-button";
 import Panel from "@/components/shared/panel";
 import { Empty } from "@/components/shared/states";
-import { date, euro, monthName, NOTHING, plain, roundEuro } from "@/lib/format";
+import { euro, monthName, plain, roundEuro } from "@/lib/format";
 import { interval } from "@/lib/labels";
 import { cn } from "@/lib/utils";
 import type {
@@ -268,7 +269,10 @@ function CostRows({
               "whitespace-nowrap pr-4 text-right text-muted-foreground tabular-nums"
             )}
           >
-            {cost.next_due ? date(cost.next_due) : NOTHING}
+            <DueDate
+              day={cost.next_due}
+              fromTransactions={cost.due_from_transactions}
+            />
           </td>
         </tr>
       ))}

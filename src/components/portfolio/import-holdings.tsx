@@ -6,6 +6,7 @@ import FormDialog from "@/components/shared/form-dialog";
 import Status from "@/components/shared/status";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { base64 } from "@/lib/files";
 import { date, percent, plain } from "@/lib/format";
 import { callTool } from "@/lib/tools";
 import type {
@@ -17,16 +18,6 @@ import type {
 interface ImportHoldingsProps {
   fund: FundCoverage;
   onClose: () => void;
-}
-
-function base64(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onerror = () => reject(reader.error);
-    // data:<type>;base64,<content>
-    reader.onload = () => resolve(String(reader.result).split(",")[1] ?? "");
-    reader.readAsDataURL(file);
-  });
 }
 
 export default function ImportHoldings({ fund, onClose }: ImportHoldingsProps) {
