@@ -233,6 +233,8 @@ struct Finder<'a> {
     days: Vec<Day>,
     /// In cents, without sign
     amounts: Vec<i64>,
+    /// Only the letters, because digits are often a date or a running number
+    texts: Vec<String>,
     /// Positions in the list of all bookings
     origin: Vec<usize>,
     used: Vec<bool>,
@@ -245,6 +247,7 @@ impl<'a> Finder<'a> {
             calendar,
             days: group.iter().map(|index| bookings[*index].day).collect(),
             amounts: group.iter().map(|index| bookings[*index].amount.0.abs()).collect(),
+            texts: group.iter().map(|index| bookings[*index].text.chars().filter(|c| c.is_alphabetic()).collect()).collect(),
             used: vec![false; group.len()],
             origin: group,
             chains: Vec::new(),
@@ -597,14 +600,23 @@ impl<'a> Finder<'a> {
         // compared with the payment before, or else the one after
         let before = chain.bookings.iter().rev().find(|(known, _)| *known < month).or(chain.bookings.first())?;
         let usual = self.amounts[before.1];
+        let has_same_text = |position: usize| {
+            let text = &self.texts[before.1];
+            !text.is_empty() && self.texts[position] == *text
+        };
         let candidate = self
             .unused()
             .into_iter()
             .filter(|position| (from..=to).contains(&self.days[*position]))
             .filter(|position| ratio(self.amounts[*position], usual) <= PRICE_CHANGE)
-            .min_by(|a, b| ratio(self.amounts[*a], usual).total_cmp(&ratio(self.amounts[*b], usual)))?;
-        // if the payee has many other bookings, one of them lies here by chance
-        let others = self.left_over(chain, &self.unused()).saturating_sub(1);
+            .min_by(|a, b| {
+                let change = ratio(self.amounts[*a], usual).total_cmp(&ratio(self.amounts[*b], usual));
+                has_same_text(*b).cmp(&has_same_text(*a)).then(change)
+            })?;
+        // if the payee has many other bookings, one of them lies here by chance, unless the text tells them apart
+        let is_alike = |position: &usize| !has_same_text(candidate) || has_same_text(*position);
+        let alike: Vec<usize> = self.unused().into_iter().filter(is_alike).collect();
+        let others = self.left_over(chain, &alike).saturating_sub(1);
         let quiet = others <= (chain.bookings.len() / 4).max(2);
         let again = [-2, -1, 1, 2].iter().any(|n| {
             let other = moved(month.add(n * chain.interval).day(chain.day), chain.early);
@@ -920,6 +932,37 @@ mod tests {
         let found = found(&all, "2026-12-27");
         assert_eq!((found[0].bookings.len(), found[0].last_amount), (12, Money(1799)));
         assert_eq!(found[0].changed, Some((Money(1499), day("2026-12-21"))));
+    }
+
+    /// Every month the same transfer, twice with another amount, among many others to the same account.
+    #[rstest]
+    #[case::text_of_its_own("Salary split", "", Some("2026-11-26"), 7)]
+    #[case::same_text_for_all("Transfer", "Transfer", None, 5)]
+    fn the_text_shows_what_belongs_together(
+        #[case] text: &str,
+        #[case] other_text: &str,
+        #[case] last: Option<&str>,
+        #[case] count: usize,
+    ) {
+        let months = ["2026-05-26", "2026-06-26", "2026-07-27", "2026-08-26", "2026-09-28"];
+        let mut all: Vec<_> = months.map(|date| (day(date), -1500.0, "Me")).to_vec();
+        all.extend([(day("2026-10-26"), -1520.0, "Me"), (day("2026-11-26"), -1516.0, "Me")]);
+        let mut random = Random(7);
+        for month in 4..=11 {
+            for date in [3, 9, 14, 20, 24] {
+                all.push((day(&format!("2026-{month:02}-{date:02}")), -random.euros(20, 1400), "Me"));
+            }
+        }
+        let mut bookings = bookings(all);
+        for booking in &mut bookings {
+            let is_split = booking.amount <= Money::from_euros(-1500.0);
+            booking.text = if is_split { format!("{text} {}", booking.day) } else { other_text.to_string() };
+        }
+        let found = found(&bookings, "2026-12-01");
+        let split = found.iter().find(|stream| stream.last_amount >= Money::from_euros(1500.0)).unwrap();
+        assert_eq!(split.bookings.len(), count);
+        assert_eq!(split.status == StreamStatus::Active, last.is_some());
+        assert!(last.is_none_or(|last| split.last == day(last)));
     }
 
     #[test]
