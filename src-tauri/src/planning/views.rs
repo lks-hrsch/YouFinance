@@ -492,6 +492,49 @@ pub struct RecurringView {
     pub known_days: Vec<AccountBookings>,
 }
 
+// --- until payday ------------------------------------------------------------------------------------------------------
+
+#[skip_serializing_none]
+#[typeshare]
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct ExpectedPayment {
+    pub date: Day,
+    /// Negative: leaves the account
+    pub amount: Money,
+    pub payee: String,
+    pub budget_item: Option<String>,
+    /// My own account it goes to or comes from
+    pub other_account: Option<String>,
+    /// The amount varies, this is the average
+    pub varies: bool,
+    /// Was expected on that day, but is not booked yet
+    pub late: bool,
+}
+
+/// What is left until the next salary.
+#[skip_serializing_none]
+#[typeshare]
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct UntilPaydayView {
+    pub today: Day,
+    pub account: Option<String>,
+    pub balance: Option<Money>,
+    pub balance_date: Option<Day>,
+    pub payday: Option<Day>,
+    /// Income that decides the payday
+    pub income: Option<String>,
+    /// Without what comes on payday
+    pub expected: Vec<ExpectedPayment>,
+    pub still_out: Money,
+    pub still_in: Money,
+    /// Balance after all that. Nothing is set aside for what does not come back regularly, such as food
+    pub available: Option<Money>,
+    pub days: Option<i32>,
+    pub per_day: Option<Money>,
+    /// What is missing for the answer or makes it uncertain: say so
+    pub missing: Vec<String>,
+}
+
 // --- wealth ------------------------------------------------------------------------------------------------------------
 
 #[skip_serializing_none]

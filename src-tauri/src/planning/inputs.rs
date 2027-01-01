@@ -385,6 +385,15 @@ pub struct RecurringInput {
     pub include_ended: bool,
 }
 
+#[skip_serializing_none]
+#[typeshare]
+#[derive(Clone, Debug, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct UntilPaydayInput {
+    /// Name or id of the account. Default: the one on which the salary arrives
+    pub account: Option<NameOrId>,
+}
+
 /// A chart as an image, with its message in words.
 #[typeshare]
 #[derive(Clone, Debug, PartialEq, Serialize)]

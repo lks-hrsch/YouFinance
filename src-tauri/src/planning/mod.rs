@@ -19,6 +19,7 @@ pub mod matching;
 pub mod model;
 pub mod names;
 pub mod overview;
+pub mod payday;
 pub mod plan;
 pub mod recurring;
 pub mod reserve;

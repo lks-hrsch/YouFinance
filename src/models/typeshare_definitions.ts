@@ -560,6 +560,20 @@ export interface EvaluationsView {
 	evaluations: Evaluation[];
 }
 
+export interface ExpectedPayment {
+	date: Day;
+	/** Negative: leaves the account */
+	amount: Money;
+	payee: string;
+	budget_item?: string;
+	/** My own account it goes to or comes from */
+	other_account?: string;
+	/** The amount varies, this is the average */
+	varies: boolean;
+	/** Was expected on that day, but is not booked yet */
+	late: boolean;
+}
+
 export interface ExportPlanInput {
 	/** Write the plan to this file instead of returning it. An existing file is not overwritten. */
 	path?: string;
@@ -1416,6 +1430,32 @@ export interface TransfersView {
 	withdrawal_rate: number;
 	portfolio: Money;
 	groups: TransferGroup[];
+}
+
+export interface UntilPaydayInput {
+	/** Name or id of the account. Default: the one on which the salary arrives */
+	account?: NameOrId;
+}
+
+/** What is left until the next salary. */
+export interface UntilPaydayView {
+	today: Day;
+	account?: string;
+	balance?: Money;
+	balance_date?: Day;
+	payday?: Day;
+	/** Income that decides the payday */
+	income?: string;
+	/** Without what comes on payday */
+	expected: ExpectedPayment[];
+	still_out: Money;
+	still_in: Money;
+	/** Balance after all that. Nothing is set aside for what does not come back regularly, such as food */
+	available?: Money;
+	days?: number;
+	per_day?: Money;
+	/** What is missing for the answer or makes it uncertain: say so */
+	missing: string[];
 }
 
 export interface WealthView {

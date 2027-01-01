@@ -45,6 +45,8 @@ import type {
   TransactionsSummary,
   TransactionsView,
   TransfersView,
+  UntilPaydayInput,
+  UntilPaydayView,
   WealthView,
   YearInput,
   YearlyCostsView,
@@ -98,6 +100,7 @@ interface Tools {
   taxes: [YearInput, TaxesView];
   transactions: [Partial<TransactionsInput>, TransactionsView];
   transfers: [MonthInput, TransfersView];
+  until_payday: [UntilPaydayInput, UntilPaydayView];
   wealth: [DayInput, WealthView];
   yearly_costs: [MonthInput, YearlyCostsView];
 }

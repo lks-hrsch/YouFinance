@@ -35,6 +35,7 @@ use super::{
     matching,
     model::*,
     overview,
+    payday,
     plan::Plan,
     reserve,
     store::{
@@ -240,6 +241,15 @@ pub static TOOLS: &[Tool] = &[
         access: Access::Read,
         schema: schema_of::<RecurringInput>,
         run: |connection, arguments| read(connection, arguments, matching::recurring_payments),
+    },
+    Tool {
+        name: "until_payday",
+        description: "How much is left until the next salary: balance, what recurring payments still take and bring before \
+                      payday, item by item, what is then available, and per day. Read missing first: it says what makes \
+                      the answer uncertain. Food and other irregular spending is not set aside.",
+        access: Access::Read,
+        schema: schema_of::<UntilPaydayInput>,
+        run: |connection, arguments| read(connection, arguments, payday::until_payday),
     },
     Tool {
         name: "wealth",

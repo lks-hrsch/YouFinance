@@ -73,6 +73,7 @@ These only read:
 | `reserve_target` | How much has to be on the account for bills today? |
 | `transactions` | What did I pay to somebody, or spend in a month? Filters, groups and adds up. |
 | `recurring_payments` | What comes back regularly, when next, what changed, and which item of the budget is it? See [Recurring payments](./recurring-payments.md). |
+| `until_payday` | How much is left until the next salary, and per day? |
 | `wealth` | What do I own and owe, and how did that change? How long does the emergency fund last? |
 | `loans` | What is left to pay, until when, and with how much interest? |
 | `goals` | Which goals are reached, what is next, and how far is financial independence? |
