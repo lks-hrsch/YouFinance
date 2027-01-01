@@ -350,10 +350,10 @@ impl New {
 
     /// Whether the known one was read from the same line at that time. A currency that was only in `:60M:` was then EUR.
     fn was_read_as(&self, known: &Known) -> bool {
-        let Some((day, value_date)) = self.days_before() else { return false };
+        let days = (known.day, known.value_date.clone());
+        let days_before = self.days_before().map(|(day, value_date)| (day, Some(value_date)));
         let currency = &self.transaction.currency_code;
-        known.day == day
-            && known.value_date.as_ref() == Some(&value_date)
+        (days_before.as_ref() == Some(&days) || days == (self.day, self.transaction.value_date.clone()))
             && (known.currency == *currency || self.is_mt940 && known.currency == "EUR")
     }
 
@@ -912,6 +912,8 @@ mod tests {
     #[case::new_year("2612310102D20,00", "60F:C261201EUR", ("2026-12-31", "2026-01-02", "EUR"), "2027-01-02")]
     #[case::currency("2612021202D20,00", "60M:C261201USD", ("2026-12-02", "2026-12-02", "EUR"), "2026-12-02")]
     #[case::both("2611301202D20,00", "60M:C261201USD", ("2026-11-30", "2026-12-02", "EUR"), "2026-12-02")]
+    // a migration has put the days right, but it cannot know the currency
+    #[case::only_days_right("2611301202D20,00", "60M:C261201USD", ("2026-12-02", "2026-11-30", "EUR"), "2026-12-02")]
     fn what_was_read_wrongly_before_is_known_and_put_right(
         #[case] line: &str,
         #[case] balance: &str,
