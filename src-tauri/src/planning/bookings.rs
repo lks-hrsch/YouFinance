@@ -83,19 +83,52 @@ struct Transaction {
     booking_text: String,
     remittance_information: Option<String>,
     mandate_reference: Option<String>,
+    value_date: Option<String>,
+    balance_after_minor: Option<i32>,
+    deleted_at: Option<String>,
 }
 
 /// Name and account number of one side of a transaction.
-type Side = (Option<String>, Option<String>);
+pub(super) type Side = (Option<String>, Option<String>);
 
-/// Bookings of these accounts, oldest first. Foreign date formats are skipped rather than guessed.
-pub(super) fn load(connection: &mut SqliteConnection, accounts: &[Row<Account>]) -> Result<Vec<Booking>> {
-    let found: Vec<Transaction> = transactions::table
-        .filter(transactions::deleted_at.is_null())
+impl Transaction {
+    /// As its account sees it. Foreign date formats are skipped rather than guessed.
+    fn booking(&self, (counterparty, number): Side) -> Option<Booking> {
+        Some(Booking {
+            id: self.id,
+            account_id: self.bank_account_id,
+            day: self.booking_date.get(..10)?.parse().ok()?,
+            amount: Money(self.amount_minor.into()),
+            currency: self.currency_code.trim().to_uppercase(),
+            counterparty,
+            iban: number.as_deref().and_then(iban),
+            text: joined(&self.booking_text, self.remittance_information.as_deref()),
+            mandate: self.mandate_reference.clone().filter(|mandate| !mandate.trim().is_empty()),
+            own_transfer: false,
+            other_account: None,
+        })
+    }
+}
+
+/// Booking text and remittance information as one text.
+pub(super) fn joined(title: &str, purpose: Option<&str>) -> String {
+    let texts = [Some(title), purpose].into_iter().flatten().filter(|text| !text.trim().is_empty());
+    texts.collect::<Vec<_>>().join(" ")
+}
+
+/// Also the deleted ones, oldest first.
+fn stored_transactions(connection: &mut SqliteConnection) -> Result<Vec<Transaction>> {
+    transactions::table
         .select(Transaction::as_select())
         .order((transactions::booking_date, transactions::id))
         .load(connection)
-        .map_err(text)?;
+        .map_err(text)
+}
+
+/// Bookings of these accounts, oldest first.
+pub(super) fn load(connection: &mut SqliteConnection, accounts: &[Row<Account>]) -> Result<Vec<Booking>> {
+    let mut found = stored_transactions(connection)?;
+    found.retain(|found| found.deleted_at.is_none());
     let said: HashMap<i32, bool> = transaction_details::table
         .select((transaction_details::transaction_id, transaction_details::own_transfer))
         .load::<(i32, bool)>(connection)
@@ -105,27 +138,8 @@ pub(super) fn load(connection: &mut SqliteConnection, accounts: &[Row<Account>])
 
     let own_sides = own_sides(accounts, &found);
     let mut bookings: Vec<Booking> = found
-        .into_iter()
-        .filter_map(|found| {
-            let own = own_sides.get(&found.bank_account_id)?;
-            let day = found.booking_date.get(..10)?.parse().ok()?;
-            let (counterparty, number) = counterparty(&found, own);
-            let texts = [Some(found.booking_text), found.remittance_information];
-            let texts: Vec<_> = texts.into_iter().flatten().filter(|text| !text.trim().is_empty()).collect();
-            Some(Booking {
-                id: found.id,
-                account_id: found.bank_account_id,
-                day,
-                amount: Money(found.amount_minor.into()),
-                currency: found.currency_code.trim().to_uppercase(),
-                counterparty,
-                iban: number.as_deref().and_then(iban),
-                text: texts.join(" "),
-                mandate: found.mandate_reference.filter(|mandate| !mandate.trim().is_empty()),
-                own_transfer: false,
-                other_account: None,
-            })
-        })
+        .iter()
+        .filter_map(|found| found.booking(counterparty(found, own_sides.get(&found.bank_account_id)?)))
         .collect();
 
     let own: Vec<(i32, Option<String>)> = accounts
@@ -137,8 +151,56 @@ pub(super) fn load(connection: &mut SqliteConnection, accounts: &[Row<Account>])
     Ok(bookings)
 }
 
+/// Everything stored, to recognise it in an import.
+pub(super) struct Stored {
+    transactions: Vec<Transaction>,
+    deleted: Vec<Transaction>,
+    own_sides: HashMap<i32, Side>,
+}
+
+/// A stored transaction of one account.
+pub(super) struct StoredBooking {
+    /// Two if it is not certain which side is the account itself; then one of them has the wrong counterparty
+    pub readings: Vec<Booking>,
+    pub value_date: Option<String>,
+    pub balance_after: Option<i32>,
+    pub deleted: bool,
+}
+
+impl Stored {
+    pub fn load(connection: &mut SqliteConnection, accounts: &[Row<Account>]) -> Result<Self> {
+        let (transactions, deleted): (Vec<_>, Vec<_>) =
+            stored_transactions(connection)?.into_iter().partition(|found| found.deleted_at.is_none());
+        let own_sides = own_sides(accounts, &transactions);
+        Ok(Stored { transactions, deleted, own_sides })
+    }
+
+    /// Name and number of an account, as far as they are entered or its transactions show them.
+    pub fn own_side(&self, account_id: i32) -> Side {
+        self.own_sides.get(&account_id).cloned().unwrap_or_default()
+    }
+
+    pub fn of_account(&self, account_id: i32, own: &Side) -> Vec<StoredBooking> {
+        let all = self.transactions.iter().chain(&self.deleted).filter(|found| found.bank_account_id == account_id);
+        all.map(|found| {
+            let sides = match is_creditor_the_other(found, own) {
+                Some(_) => vec![counterparty(found, own)],
+                None => vec![debtor(found), creditor(found)],
+            };
+            StoredBooking {
+                readings: sides.into_iter().filter_map(|side| found.booking(side)).collect(),
+                value_date: found.value_date.clone(),
+                balance_after: found.balance_after_minor,
+                deleted: found.deleted_at.is_some(),
+            }
+        })
+        .filter(|found| !found.readings.is_empty())
+        .collect()
+    }
+}
+
 /// Account numbers are compared without spaces. MT940 files have "bank code/account number" instead of an IBAN.
-fn account_number(text: &str) -> String {
+pub(super) fn account_number(text: &str) -> String {
     text.split_whitespace().collect::<String>().to_uppercase()
 }
 
@@ -205,10 +267,28 @@ fn who_is_paid(transactions: &[&Transaction], others: &HashSet<String>) -> Side 
     (None, number)
 }
 
-/// Bank files name the account itself always as the debtor, GoCardless the one who pays.
+fn debtor(found: &Transaction) -> Side {
+    (filled(&found.debtor_name), filled(&found.debtor_iban))
+}
+
+fn creditor(found: &Transaction) -> Side {
+    (filled(&found.creditor_name), filled(&found.creditor_iban))
+}
+
+/// The side that is not the account itself.
 fn counterparty(booking: &Transaction, own: &Side) -> Side {
-    let debtor = (filled(&booking.debtor_name), filled(&booking.debtor_iban));
-    let creditor = (filled(&booking.creditor_name), filled(&booking.creditor_iban));
+    // money that comes in without a sign of who is who is more likely from a bank connection
+    if is_creditor_the_other(booking, own).unwrap_or(false) {
+        creditor(booking)
+    } else {
+        debtor(booking)
+    }
+}
+
+/// Bank files name the account itself always as the debtor, GoCardless the one who pays. `None` if nothing shows which of
+/// them it is.
+fn is_creditor_the_other(booking: &Transaction, own: &Side) -> Option<bool> {
+    let (debtor, creditor) = (debtor(booking), creditor(booking));
     let is_own = |side: &Side| {
         let number = side.1.as_deref().map(account_number);
         match (&number, &own.1) {
@@ -218,19 +298,15 @@ fn counterparty(booking: &Transaction, own: &Side) -> Side {
     };
     let empty = |side: &Side| *side == (None, None);
     let incoming = booking.amount_minor >= 0;
-    let creditor_is_other = match (is_own(&debtor), is_own(&creditor)) {
-        (Some(true), Some(true)) => !incoming,
-        (Some(true), _) => true,
-        (_, Some(true)) => false,
-        _ if empty(&debtor) || empty(&creditor) => !empty(&creditor),
+    match (is_own(&debtor), is_own(&creditor)) {
+        (Some(true), Some(true)) => Some(!incoming),
+        (Some(true), _) => Some(true),
+        (_, Some(true)) => Some(false),
+        _ if empty(&debtor) || empty(&creditor) => Some(!empty(&creditor)),
         // without account numbers, the name can still say whose side it is
-        _ if incoming && own.0.is_some() && debtor.0 == own.0 => true,
-        _ => !incoming,
-    };
-    if creditor_is_other {
-        creditor
-    } else {
-        debtor
+        _ if incoming && own.0.is_some() && debtor.0 == own.0 => Some(true),
+        _ if !incoming => Some(true),
+        _ => None,
     }
 }
 
@@ -353,7 +429,7 @@ pub fn payees(bookings: &[Booking]) -> Payees {
 }
 
 /// Name to show, words that identify the payee, and whether the IBAN is its own.
-fn payee(booking: &Booking) -> (String, Option<Vec<String>>, bool) {
+pub(super) fn payee(booking: &Booking) -> (String, Option<Vec<String>>, bool) {
     let name = booking.counterparty.as_deref().unwrap_or_default();
     // without a name, the text may begin with the payment service
     let service = if name.is_empty() { &booking.text } else { name };

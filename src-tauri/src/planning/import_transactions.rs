@@ -16,11 +16,21 @@ use diesel::{
 };
 
 use super::{
+    bookings::{
+        account_number,
+        joined,
+        payee,
+        Booking,
+        Side,
+        Stored,
+    },
+    duplicates::*,
     holdings::files,
     inputs::*,
     names::*,
     store::{
         account_called,
+        accounts,
         text,
         Result,
     },
@@ -37,6 +47,8 @@ use crate::{
 
 /// Examples in a warning
 const EXAMPLES: usize = 3;
+/// What may be another payment is listed, so that it can be checked
+const DOUBTFUL_EXAMPLES: usize = 100;
 
 struct New {
     transaction: NewTransaction,
@@ -49,10 +61,22 @@ struct New {
 /// A stored transaction, as far as it is needed to recognise it.
 struct Known {
     id: i32,
-    words: Vec<String>,
+    day: Day,
+    amount: Money,
+    currency: String,
+    /// Two if it is not certain which side is the account itself
+    readings: Vec<Payment>,
+    /// To tell the user which one it is
+    name: String,
+    deleted: bool,
 }
 
-type Key = (Day, i32, String);
+/// The account that gets the transactions.
+struct Target<'a> {
+    id: i32,
+    iban: Option<String>,
+    stored: &'a Stored,
+}
 
 /// All or nothing: the tool runs in a transaction, and every problem ends it.
 pub fn import_transactions(
@@ -61,16 +85,18 @@ pub fn import_transactions(
     input: ImportTransactionsInput,
 ) -> Result<TransactionsSummary> {
     let (account_id, account) = account_called(connection, &input.account)?;
-    let account_iban: Option<String> =
-        bank_accounts::table.find(account_id).select(bank_accounts::iban).first(connection).map_err(text)?;
-    let account_iban = account_iban.as_deref().and_then(iban);
+    let accounts = accounts(connection)?;
+    let stored = Stored::load(connection, &accounts)?;
+    let own = accounts.iter().find(|account| account.id == account_id);
+    let target =
+        Target { id: account_id, iban: own.and_then(|account| iban(account.iban.as_deref()?)), stored: &stored };
     let new = match (input.path, input.content_base64, input.transactions) {
-        (Some(path), None, None) => from_file(&files::read(&path)?, account_id, account_iban.as_deref())?,
+        (Some(path), None, None) => from_file(&files::read(&path)?, &target)?,
         (None, Some(content), None) => {
             let content = STANDARD.decode(content.trim()).map_err(|error| format!("content_base64: {error}"))?;
-            from_file(&content, account_id, account_iban.as_deref())?
+            from_file(&content, &target)?
         }
-        (None, None, Some(rows)) => from_rows(rows, account_id, account_iban.as_deref())?,
+        (None, None, Some(rows)) => from_rows(rows, &target)?,
         _ => return Err("give exactly one of path, content_base64 and transactions".to_string()),
     };
 
@@ -78,36 +104,32 @@ pub fn import_transactions(
     let days = || new.iter().map(|new| new.day);
     let (first, last) = (days().min(), days().max());
     let mut warnings = what_looks_odd(&new, today);
-    let mut known = known_transactions(connection, account_id)?;
-    let mut by_key: BTreeMap<Key, Vec<New>> = BTreeMap::new();
-    for new in new {
-        let key = (new.day, new.transaction.amount_minor, new.transaction.currency_code.clone());
-        by_key.entry(key).or_default().push(new);
-    }
 
+    let own = own_side(&new, &target);
+    let known = known_transactions(&target, &own);
     let (mut added, mut updated) = (0, 0);
     let mut doubtful = Vec::new();
-    for (key, new) in by_key {
-        for (new, same) in find_known(new, known.remove(&key).unwrap_or_default()) {
-            let id = match same {
-                Some((id, in_common)) => {
-                    if !in_common {
-                        doubtful.push(describe(&new));
-                    }
-                    updated += i32::from(say_own_transfer(connection, id, new.own_transfer)?);
-                    continue;
-                }
-                None => insert(connection, new.transaction, new.own_is_debtor)?,
-            };
-            added += 1;
-            say_own_transfer(connection, id, new.own_transfer)?;
+    for (new, same) in find_known(new, &known, &own) {
+        match same {
+            Some((known, Likeness::Same)) => {
+                updated += i32::from(say_own_transfer(connection, known.id, new.own_transfer)?);
+            }
+            // whatever is said about the new one may not be true for the known one
+            Some((known, _)) => doubtful.push(format!("{} (known: {})", describe(&new), known.name)),
+            None => {
+                let id = insert(connection, new.transaction, new.own_is_debtor)?;
+                added += 1;
+                say_own_transfer(connection, id, new.own_transfer)?;
+            }
         }
     }
     if !doubtful.is_empty() {
         warnings.push(format!(
-            "{} with the day and amount of a known transaction, but nothing else in common, taken as the same: {}",
+            "{} taken as known because day and amount are the same, but it is not certain that they are. Nothing was \
+             added or changed for them. To add one that is another payment, import it again together with the known \
+             one: {}",
             doubtful.len(),
-            examples(&doubtful)
+            examples(&doubtful, DOUBTFUL_EXAMPLES)
         ));
     }
     Ok(TransactionsSummary { account, read, added, already_there: read - added, updated, first, last, warnings })
@@ -115,13 +137,13 @@ pub fn import_transactions(
 
 // --- reading -----------------------------------------------------------------------------------------------------------
 
-fn from_file(content: &[u8], account_id: i32, account_iban: Option<&str>) -> Result<Vec<New>> {
+fn from_file(content: &[u8], target: &Target) -> Result<Vec<New>> {
     let content = files::decode(content);
     let is_mt940 = content.starts_with(":20:") || content.contains("\n:61:") || content.contains("\n:20:");
     let found = if is_mt940 {
-        parse_mta(content.as_bytes(), account_id)?
+        parse_mta(content.as_bytes(), target.id)?
     } else if content.contains("IBAN Auftragskonto") {
-        parse_csv(content.as_bytes(), account_id)?
+        parse_csv(content.as_bytes(), target.id)?
     } else {
         return Err(
             "this is neither MT940 nor the CSV format that is known (with a column 'IBAN Auftragskonto'). Read \
@@ -137,7 +159,7 @@ fn from_file(content: &[u8], account_id: i32, account_iban: Option<&str>) -> Res
     if owners.len() > 1 {
         return Err("the file has transactions of several accounts, import one at a time".to_string());
     }
-    if let Some((owner, expected)) = owners.first().zip(account_iban).filter(|(owner, expected)| owner != expected) {
+    if let Some((owner, expected)) = owners.first().zip(target.iban.as_ref()).filter(|(owner, iban)| owner != iban) {
         let end = |iban: &str| iban[iban.len() - 4..].to_string();
         return Err(format!(
             "the file belongs to the account with the IBAN …{}, but this one has …{}",
@@ -149,7 +171,7 @@ fn from_file(content: &[u8], account_id: i32, account_iban: Option<&str>) -> Res
 }
 
 /// Stored the way GoCardless does it, so that a later connection to the bank recognises them: whoever pays is the debtor.
-fn from_rows(rows: Vec<NewBooking>, account_id: i32, account_iban: Option<&str>) -> Result<Vec<New>> {
+fn from_rows(rows: Vec<NewBooking>, target: &Target) -> Result<Vec<New>> {
     let filled = |text: Option<String>| text.map(|text| text.trim().to_string()).filter(|text| !text.is_empty());
     let cents = |amount: Money, index: usize| {
         i32::try_from(amount.0).map_err(|_| format!("transaction {}: the amount {amount} is too large", index + 1))
@@ -158,7 +180,7 @@ fn from_rows(rows: Vec<NewBooking>, account_id: i32, account_iban: Option<&str>)
         let outgoing = row.amount < Money::ZERO;
         let other_iban = filled(row.counterparty_iban).map(|number| iban(&number).unwrap_or(number));
         let other = (filled(row.counterparty), other_iban);
-        let own = (None, account_iban.map(str::to_string));
+        let own = (None, target.iban.clone());
         let (debtor, creditor) = if outgoing { (own, other) } else { (other, own) };
         let transaction = NewTransaction {
             booking_text: String::new(),
@@ -175,7 +197,7 @@ fn from_rows(rows: Vec<NewBooking>, account_id: i32, account_iban: Option<&str>)
             balance_after_minor: row.balance_after.map(|balance| cents(balance, index)).transpose()?,
             mandate_reference: filled(row.mandate_reference),
             remittance_information: filled(row.text),
-            bank_account_id: account_id,
+            bank_account_id: target.id,
         };
         check(transaction, row.own_transfer, outgoing, index)
     });
@@ -212,7 +234,7 @@ fn what_looks_odd(new: &[New], today: Day) -> Vec<String> {
     let mut warn = |problem: &str, odd: &dyn Fn(&New) -> bool| {
         let odd: Vec<String> = new.iter().filter(|new| odd(new)).map(describe).collect();
         if !odd.is_empty() {
-            warnings.push(format!("{} {problem}: {}", odd.len(), examples(&odd)));
+            warnings.push(format!("{} {problem}: {}", odd.len(), examples(&odd, EXAMPLES)));
         }
     };
     warn("without an amount", &|new| new.transaction.amount_minor == 0);
@@ -222,79 +244,106 @@ fn what_looks_odd(new: &[New], today: Day) -> Vec<String> {
 
 fn describe(new: &New) -> String {
     let found = &new.transaction;
-    let other = if new.own_is_debtor { &found.creditor_name } else { &found.debtor_name };
-    let other = other.as_deref().map(|name| format!(" {name}")).unwrap_or_default();
+    let other = new.other_side().0.as_deref().map(|name| format!(" {name}")).unwrap_or_default();
     format!("{} {} {}{other}", new.day, Money(found.amount_minor.into()), found.currency_code)
 }
 
-fn examples(all: &[String]) -> String {
-    let more = if all.len() > EXAMPLES { format!(" and {} more", all.len() - EXAMPLES) } else { String::new() };
-    format!("{}{more}", all[..all.len().min(EXAMPLES)].join("; "))
+fn examples(all: &[String], most: usize) -> String {
+    let more = if all.len() > most { format!(" and {} more", all.len() - most) } else { String::new() };
+    format!("{}{more}", all[..all.len().min(most)].join("; "))
 }
 
 // --- what is known already ---------------------------------------------------------------------------------------------
 
-/// Also deleted ones: they must not come back.
-fn known_transactions(connection: &mut SqliteConnection, account_id: i32) -> Result<BTreeMap<Key, Vec<Known>>> {
-    type Found = (i32, String, i32, String, Option<String>, Option<String>, String, Option<String>);
-
-    let mut known: BTreeMap<Key, Vec<Known>> = BTreeMap::new();
-    for (id, date, amount, currency, debtor, creditor, title, purpose) in transactions::table
-        .filter(transactions::bank_account_id.eq(account_id))
-        .select((
-            transactions::id,
-            transactions::booking_date,
-            transactions::amount_minor,
-            transactions::currency_code,
-            transactions::debtor_name,
-            transactions::creditor_name,
-            transactions::booking_text,
-            transactions::remittance_information,
-        ))
-        .order(transactions::id)
-        .load::<Found>(connection)
-        .map_err(text)?
-    {
-        if let Some(Ok(day)) = date.get(..10).map(str::parse::<Day>) {
-            let words = all_words([debtor.as_deref(), creditor.as_deref(), Some(&title), purpose.as_deref()]);
-            known.entry((day, amount, currency.trim().to_uppercase())).or_default().push(Known { id, words });
+impl New {
+    fn own_side(&self) -> (&Option<String>, &Option<String>) {
+        let found = &self.transaction;
+        if self.own_is_debtor {
+            (&found.debtor_name, &found.debtor_iban)
+        } else {
+            (&found.creditor_name, &found.creditor_iban)
         }
     }
-    Ok(known)
-}
 
-fn all_words(texts: [Option<&str>; 4]) -> Vec<String> {
-    let mut words: Vec<String> = texts.into_iter().flatten().flat_map(words).collect();
-    words.sort();
-    words
-}
-
-/// Each transaction of one day and amount with the known one it is, and whether the two have a word in common. Only as
-/// many are new as there are more of them than known ones; those with the same text find each other first.
-fn find_known(new: Vec<New>, mut known: Vec<Known>) -> Vec<(New, Option<(i32, bool)>)> {
-    let words: Vec<Vec<String>> = new
-        .iter()
-        .map(|new| &new.transaction)
-        .map(|new| {
-            let purpose = new.remittance_information.as_deref();
-            all_words([new.debtor_name.as_deref(), new.creditor_name.as_deref(), Some(&new.booking_text), purpose])
-        })
-        .collect();
-    let mut same: Vec<Option<(i32, bool)>> = vec![None; new.len()];
-    let common = |a: &[String], b: &[String]| a.iter().filter(|word| b.contains(word)).count();
-    while !known.is_empty() {
-        let open = (0..new.len()).filter(|index| same[*index].is_none());
-        let pairs = open.flat_map(|index| (0..known.len()).map(move |position| (index, position)));
-        let best = pairs.max_by_key(|(index, position)| {
-            let (new, known) = (&words[*index], &known[*position].words);
-            (new == known, common(new, known), std::cmp::Reverse((*index, *position)))
-        });
-        let Some((index, position)) = best else { break };
-        let known = known.remove(position);
-        let in_common = words[index].is_empty() || known.words.is_empty() || common(&words[index], &known.words) > 0;
-        same[index] = Some((known.id, in_common));
+    fn other_side(&self) -> (&Option<String>, &Option<String>) {
+        let found = &self.transaction;
+        if self.own_is_debtor {
+            (&found.creditor_name, &found.creditor_iban)
+        } else {
+            (&found.debtor_name, &found.debtor_iban)
+        }
     }
-    new.into_iter().zip(same).collect()
+
+    fn payment(&self, own_name: Option<&str>) -> Payment {
+        let found = &self.transaction;
+        let (name, number) = self.other_side();
+        let booking = Booking {
+            counterparty: name.clone(),
+            iban: number.as_deref().and_then(iban),
+            text: joined(&found.booking_text, found.remittance_information.as_deref()),
+            mandate: found.mandate_reference.clone(),
+            ..Default::default()
+        };
+        Payment::new(&booking, found.value_date.as_deref(), found.balance_after_minor, own_name)
+    }
+}
+
+/// The account itself, as the user, the new transactions or the known ones name it.
+fn own_side(new: &[New], target: &Target) -> Side {
+    let (name, number) = target.stored.own_side(target.id);
+    let mut sides = new.iter().map(New::own_side);
+    let named = sides.clone().find_map(|(name, _)| name.clone());
+    let numbered = sides.find_map(|(_, number)| number.as_deref().map(account_number));
+    (named.or(name), target.iban.clone().or(numbered).or(number))
+}
+
+/// Also deleted ones: they must not come back.
+fn known_transactions(target: &Target, own: &Side) -> Vec<Known> {
+    let own_name = own.0.as_deref();
+    let known = target.stored.of_account(target.id, own).into_iter().filter_map(|found| {
+        let booking = found.readings.first()?;
+        let payment =
+            |booking: &Booking| Payment::new(booking, found.value_date.as_deref(), found.balance_after, own_name);
+        let name = Some(payee(booking).0).filter(|name| !name.is_empty());
+        let deleted = if found.deleted { ", deleted" } else { "" };
+        Some(Known {
+            id: booking.id,
+            day: booking.day,
+            amount: booking.amount,
+            currency: booking.currency.clone(),
+            readings: found.readings.iter().map(payment).collect(),
+            name: format!("{}{deleted}", name.as_deref().unwrap_or("without name and text")),
+            deleted: found.deleted,
+        })
+    });
+    known.collect()
+}
+
+/// Each new transaction with the known one it is, and how certain that is.
+fn find_known<'a>(new: Vec<New>, known: &'a [Known], own: &Side) -> Vec<(New, Option<(&'a Known, Likeness)>)> {
+    let mut by_day: BTreeMap<(Day, Money), Vec<usize>> = BTreeMap::new();
+    for (position, known) in known.iter().enumerate() {
+        by_day.entry((known.day, known.amount)).or_default().push(position);
+    }
+    let mut pairs = Vec::new();
+    for (index, new) in new.iter().enumerate() {
+        let payment = new.payment(own.0.as_deref());
+        for &position in by_day.get(&(new.day, Money(new.transaction.amount_minor.into()))).into_iter().flatten() {
+            let known = &known[position];
+            if known.currency != new.transaction.currency_code {
+                continue;
+            }
+            let readings = known.readings.iter().map(|other| (compare(&payment, other), closeness(&payment, other)));
+            if let Some((likeness, closeness)) = readings.max().filter(|best| best.0 != Likeness::Different) {
+                pairs.push(Pair { new: index, known: position, likeness, order: (closeness, !known.deleted) });
+            }
+        }
+    }
+    let found = pair_up(new.len(), pairs);
+    new.into_iter()
+        .zip(found)
+        .map(|(new, found)| (new, found.map(|(position, likeness)| (&known[position], likeness))))
+        .collect()
 }
 
 // --- writing -----------------------------------------------------------------------------------------------------------
@@ -463,10 +512,111 @@ mod tests {
         import(&mut connection, json!([row("Cinema")]));
         assert_eq!(counts(&import(&mut connection, json!([row("Theatre"), row("CINEMA")]))), [2, 1, 1]);
         assert_eq!(stored(&mut connection), [("Cinema".to_string(), -2000), ("Theatre".to_string(), -2000)]);
-        // one that has nothing in common is more likely the same one with another text than a new one, but who knows
-        let doubtful = import(&mut connection, json!([row("Museum")]));
-        assert_eq!(counts(&doubtful), [1, 0, 1]);
-        assert!(doubtful["warnings"][0].as_str().unwrap().contains("2026-03-02 -20.00 EUR Museum"), "{doubtful}");
+        // also if the known ones are not in it
+        let museum = import(&mut connection, json!([row("Museum")]));
+        assert_eq!((counts(&museum), &museum["warnings"]), ([1, 1, 0], &json!([])));
+        assert_eq!(counts(&import(&mut connection, json!([row("Theatre"), row("Museum"), row("Cinema")]))), [3, 0, 3]);
+    }
+
+    /// A payment of the same day and amount that comes alone, as on the next page of a statement. Whether it is added,
+    /// and whether there is a warning.
+    #[rstest]
+    #[case::other_payee(json!({ "counterparty": "Theatre", "text": "Card payment" }), true, false)]
+    #[case::transfer(json!({ "counterparty": "Savings", "text": "SEPA payment", "own_transfer": true }), true, false)]
+    #[case::same(json!({ "counterparty": "CINEMA MUSTERSTADT", "own_transfer": true }), false, false)]
+    #[case::payee_only_in_the_text(json!({ "text": "CINEMA//MUSTERSTADT/DE", "own_transfer": true }), false, false)]
+    #[case::no_payee(json!({ "text": "Card payment", "own_transfer": true }), false, true)]
+    #[case::nothing(json!({ "own_transfer": true }), false, true)]
+    fn a_single_payment_is_compared_by_payee(#[case] mut row: Value, #[case] added: bool, #[case] warns: bool) {
+        let mut connection = database();
+        let known = json!({ "date": "2026-12-02", "amount": -20, "counterparty": "Cinema", "text": "Card payment" });
+        import(&mut connection, json!([known]));
+        (row["date"], row["amount"]) = (json!("2026-12-02"), json!(-20));
+        let summary = import(&mut connection, json!([row]));
+        assert_eq!(counts(&summary)[1], i64::from(added), "{summary}");
+        let warnings = summary["warnings"].to_string();
+        assert_eq!(warnings.contains("2026-12-02 -20.00 EUR"), warns, "{summary}");
+        // what is said about the new one never ends up at another one in doubt
+        let plan = store::load(&mut connection, Day::today()).unwrap();
+        let is_transfer = plan.bookings[0].own_transfer;
+        assert_eq!(is_transfer, !added && !warns && row["own_transfer"] == json!(true), "{summary}");
+    }
+
+    #[test]
+    fn a_deleted_payment_does_not_hide_another_one() {
+        let mut connection = database();
+        let row = |name: &str| json!([{ "date": "2026-12-02", "amount": -20, "counterparty": name }]);
+        import(&mut connection, row("Cinema"));
+        diesel::update(transactions::table)
+            .set(transactions::deleted_at.eq("2026-12-05"))
+            .execute(&mut connection)
+            .unwrap();
+        assert_eq!(counts(&import(&mut connection, row("Theatre"))), [1, 1, 0]);
+        assert_eq!(counts(&import(&mut connection, row("Cinema"))), [1, 0, 1]);
+        assert_eq!(stored(&mut connection), [("Theatre".to_string(), -2000)]);
+    }
+
+    #[test]
+    fn a_doubtful_one_can_be_added_together_with_the_known_one() {
+        let mut connection = database();
+        let row = |text: &str| json!({ "date": "2026-12-02", "amount": -20, "counterparty": "Books", "text": text });
+        import(&mut connection, json!([row("Order 4711")]));
+        let alone = import(&mut connection, json!([row("Order 4712")]));
+        assert_eq!(counts(&alone), [1, 0, 1]);
+        assert!(alone["warnings"][0].as_str().unwrap().contains("2026-12-02 -20.00 EUR Books"), "{alone}");
+        let both = import(&mut connection, json!([row("Order 4712"), row("Order 4711")]));
+        assert_eq!((counts(&both), &both["warnings"]), ([2, 1, 1], &json!([])));
+    }
+
+    /// Four payments of one day and amount, as several sources show them. However they come, they are four.
+    #[test]
+    fn any_order_of_any_mix_adds_up_to_the_same() {
+        let shops = [("Kino Blau", "Ticket 4711"), ("Buchladen Ost", "Order 302-118"), ("Café Crème", "")];
+        let service = ("PayPal Europe S.a.r.l. et Cie S.C.A", "PP.1234.PP Ihr Einkauf bei Tonwelle AB");
+        let row =
+            |name: &str, text: &str| json!({ "date": "2026-12-02", "amount": -20, "counterparty": name, "text": text });
+        let rows = json!([
+            row("KINO BLAU//MUSTERSTADT/DE", "Kartenzahlung"),
+            row("Buchladen Ost GmbH", ""),
+            row("Cafe Creme", "Kartenzahlung 02.12. 18:33"),
+            row("Tonwelle", "PayPal"),
+        ]);
+        let file = |reversed: bool| {
+            let mut lines: Vec<String> = shops
+                .iter()
+                .chain([&service])
+                .map(|(name, text)| format!("02.12.2026;02.12.2026;{name};;;Lastschrift;{text};-20,00;EUR;;;;;"))
+                .collect();
+            if reversed {
+                lines.reverse();
+            }
+            csv_of(OWN, &lines)
+        };
+        let mt940 = mt940_of(
+            OWN,
+            &shops
+                .iter()
+                .chain([&service])
+                .map(|(name, text)| format!(":61:2612021202D20,00NDDTNONREF\n:86:105?00KARTE?20SVWZ+{text}?32{name}"))
+                .collect::<Vec<_>>(),
+        );
+        let steps: [&dyn Fn(&mut SqliteConnection) -> Value; 5] = [
+            &|connection| import(connection, rows.clone()),
+            &|connection| import(connection, json!([rows[2], rows[0]])),
+            &|connection| import_file(connection, file(false).as_bytes()).unwrap(),
+            &|connection| import_file(connection, file(true).as_bytes()).unwrap(),
+            &|connection| import_file(connection, mt940.as_bytes()).unwrap(),
+        ];
+        for first in 0..steps.len() {
+            for second in 0..steps.len() {
+                let mut connection = database();
+                for step in [first, second, 0, 1, 2, 3, 4] {
+                    let summary = steps[step](&mut connection);
+                    assert_eq!(summary["warnings"], json!([]), "{first} {second} {step}");
+                }
+                assert_eq!(stored(&mut connection).len(), 4, "{first} {second}: {:?}", stored(&mut connection));
+            }
+        }
     }
 
     #[test]
@@ -530,17 +680,27 @@ mod tests {
 
     // --- files ---
 
-    fn csv(own: &str) -> String {
+    /// Lines from the booking day on.
+    fn csv_of(own: &str, lines: &[String]) -> String {
         let header = "Bezeichnung Auftragskonto;IBAN Auftragskonto;BIC Auftragskonto;Bankname Auftragskonto;Buchungstag;\
                       Valutadatum;Name Zahlungsbeteiligter;IBAN Zahlungsbeteiligter;BIC (SWIFT-Code) Zahlungsbeteiligter;\
                       Buchungstext;Verwendungszweck;Betrag;Waehrung;Saldo nach Buchung;Bemerkung;\
                       Gekennzeichneter Umsatz;Glaeubiger ID;Mandatsreferenz";
-        let row = |rest: &str| format!("Giro;{own};TESTDEFF;Testbank;{rest}");
+        let lines = lines.iter().map(|line| format!("Giro;{own};TESTDEFF;Testbank;{line}"));
+        std::iter::once(header.to_string()).chain(lines).collect::<Vec<_>>().join("\n")
+    }
+
+    fn csv(own: &str) -> String {
         let rent = format!(
             "02.03.2026;02.03.2026;Hausverwaltung Süd;{OTHER};TESTDEFF;Dauerauftrag;Miete;-1.180,00;EUR;820,00;;;;"
         );
         let salary = "27.03.2026;27.03.2026;Employer;;;Gehalt;März;3.100,00;EUR;3.920,00;;;;";
-        [header.to_string(), row(&rent), row(salary)].join("\n")
+        csv_of(own, &[rent, salary.to_string()])
+    }
+
+    fn mt940_of(own: &str, lines: &[String]) -> String {
+        let lines = lines.join("\n");
+        format!(":20:STARTUMSE\n:25:{own}\n:28C:1/1\n:60F:C261201EUR2000,00\n{lines}\n:62F:C261231EUR700,00\n-")
     }
 
     fn import_file(connection: &mut SqliteConnection, content: &[u8]) -> Result<Value> {
@@ -570,6 +730,38 @@ mod tests {
     fn the_file_of_another_account_is_refused() {
         let error = import_file(&mut database(), csv(OTHER).as_bytes()).unwrap_err();
         assert!(error.contains("…0003") && !error.contains(OTHER), "{error}");
+    }
+
+    /// The own name is in every line, so it says nothing about the payment.
+    #[test]
+    fn the_own_name_is_nothing_in_common() {
+        let mut connection = database();
+        let file = |name: &str, title: &str, text: &str| {
+            csv_of(OWN, &[format!("02.12.2026;02.12.2026;{name};;;{title};{text};-20,00;EUR;;;;;")])
+        };
+        import_file(&mut connection, file("Cinema", "Karte", "A1 Giro").as_bytes()).unwrap();
+        let other = import_file(&mut connection, file("Theatre", "Lastschrift", "B2 Giro").as_bytes()).unwrap();
+        assert_eq!((counts(&other), &other["warnings"]), ([1, 1, 0], &json!([])));
+        let again = import_file(&mut connection, file("Cinema", "Karte", "A1 Giro").as_bytes()).unwrap();
+        assert_eq!(counts(&again), [1, 0, 1]);
+    }
+
+    /// Only incoming money, and no IBAN of the account: the database does not say which side is the account itself.
+    #[test]
+    fn money_that_only_comes_in_is_recognised_from_every_source() {
+        let mut connection = test_connection();
+        run(&mut connection, "set_account", json!({ "name": "Main" })).unwrap();
+        let line = "02.12.2026;02.12.2026;Employer;;;Gehalt;Lohn;20,00;EUR;;;;;".to_string();
+        import_file(&mut connection, csv_of(OWN, &[line]).as_bytes()).unwrap();
+        let row = json!([{ "date": "2026-12-02", "amount": 20, "counterparty": "Employer" }]);
+        let line = ":61:2612021202C20,00NTRFNONREF\n:86:166?00GEHALT?20SVWZ+Lohn?32Employer".to_string();
+        let again = [
+            import(&mut connection, row),
+            import_file(&mut connection, mt940_of("12345678/0000000001", &[line]).as_bytes()).unwrap(),
+        ];
+        for again in again {
+            assert_eq!((counts(&again), &again["warnings"]), ([1, 0, 1], &json!([])));
+        }
     }
 
     #[test]

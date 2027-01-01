@@ -1404,7 +1404,10 @@ export interface TransactionsSummary {
 	account: string;
 	read: number;
 	added: number;
-	/** Known before, by account, day, amount and currency */
+	/**
+	 * Known before: same account, day, amount and currency, and the payee is the same or in doubt. See warnings for the
+	 * doubtful ones
+	 */
 	already_there: number;
 	/** Known ones for which own_transfer was changed */
 	updated: number;

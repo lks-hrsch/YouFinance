@@ -10,6 +10,7 @@ pub mod bookings;
 pub mod breakdown;
 pub mod budget;
 pub mod charts;
+pub mod duplicates;
 pub mod goals;
 pub mod holdings;
 pub mod import;

@@ -363,7 +363,8 @@ pub struct TransactionsSummary {
     pub account: String,
     pub read: i32,
     pub added: i32,
-    /// Known before, by account, day, amount and currency
+    /// Known before: same account, day, amount and currency, and the payee is the same or in doubt. See warnings for the
+    /// doubtful ones
     pub already_there: i32,
     /// Known ones for which own_transfer was changed
     pub updated: i32,

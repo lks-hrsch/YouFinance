@@ -10,11 +10,14 @@ Three ways end up in the same table: a bank connection, a statement imported in 
 The tool takes a file ([CSV](./load-csv-data-into-database.md) or [MT940](./load-mta-data-into-database.md)) or plain rows, so
 an agent can hand over what it read elsewhere, for example in a PDF.
 
-- **Importing twice adds nothing.** Per account, day, amount and currency, only as many transactions are added as the file has
-  more than the database. Two equal payments on one day are therefore both kept, and overlapping statements do no harm.
+- **Importing twice adds nothing.** A transaction is known if the account has one with the same day, amount and currency whose
+  payee, IBAN and text do not contradict it. Each known one counts once, so two equal payments in one file are both kept, and
+  overlapping statements do no harm, whatever mix of files and rows they come from.
+- **Another payee is another payment**, also with the same day and amount. In doubt, for example if one of the two names no
+  payee, nothing is added, and `warnings` names day and amount. Importing both together adds the second one.
 - It works completely or changes nothing. What looks odd comes back in `warnings`.
 - `own_transfer` on a row says whether it is a transfer between your own accounts, and wins over what is worked out. Importing
-  a known row again with another value changes it.
+  a known row again with another value changes it, unless it is in doubt whether it is the same one.
 - The file has to belong to the account: if both have an IBAN, it must be the same.
 
 [`doc/examples/transactions/`](../examples/transactions) has 14 months of made-up statements that fit the
