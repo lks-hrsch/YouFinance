@@ -204,7 +204,7 @@ fn check_owner(owner: &str, target: &Target) -> Result<()> {
     if let Some(other) = others().filter(|_| !shows(target.id)).find(|account| shows(account.id)) {
         return Err(format!(
             "the file belongs to '{}' (…{}), as the transactions of that account show, not to '{}'. If that is wrong, \
-             set the IBAN of '{}' with set_account",
+             enter the IBAN of '{}' first",
             other.name,
             end(owner),
             target.name,
