@@ -3,6 +3,7 @@
 use super::{
     budget,
     goals,
+    matching,
     plan::*,
     reserve,
     taxes,
@@ -12,6 +13,10 @@ use super::{
 };
 
 const UPCOMING_DAYS: i64 = 60;
+/// Payments named in one hint
+const NAMED: usize = 3;
+/// A plan with rounded amounts is no mistake
+const ROUNDED: f64 = 0.02;
 /// From October on there is little time left to use the saver's allowance.
 const ALLOWANCE_REMINDER_MONTH: i32 = 10;
 
@@ -64,6 +69,7 @@ fn hints(plan: &Plan, budget: &BudgetView, wealth: &WealthView, reserve: &Reserv
     if plan.settings.reserve_account.is_some() || !plan.settings.reserve_pots.is_empty() {
         hints.extend(reserve_hint(reserve));
     }
+    hints.extend(booking_hints(plan));
     hints.extend(balance_hints(wealth));
     hints.extend(tax_hints(plan.today, taxes));
     hints.sort_by_key(|hint| !hint.warning);
@@ -133,6 +139,55 @@ fn reserve_hint(reserve: &ReserveView) -> Option<Hint> {
     Some(note("budget", text))
 }
 
+/// Where the transactions do not fit the plan, in one hint per kind: what did not come, what costs something else, and
+/// what is not planned at all.
+fn booking_hints(plan: &Plan) -> Vec<Hint> {
+    let found: Vec<_> =
+        budget::active_on(plan, plan.today).filter_map(|item| Some((item, matching::booked(plan, item)?))).collect();
+    let mut hints = Vec::new();
+
+    let late = found.iter().filter_map(|(item, booked)| {
+        let text = format!("{} ({}, {})", item.name, euros(booked.amount), booked.missing_since?);
+        Some((booked.amount, text))
+    });
+    if let Some(late) = largest(late.collect()) {
+        hints.push(warning("budget", format!("Expected, but not booked: {late}.")));
+    }
+
+    let changed = found.iter().filter_map(|(item, booked)| {
+        let planned = booked
+            .planned_amount
+            .filter(|planned| (booked.amount - *planned).cents().abs() > planned.cents() * ROUNDED)?;
+        let since = booked.changed_on.map(|day| format!(" since {day}")).unwrap_or_default();
+        let text = format!("{} {} instead of {}{since}", item.name, euros(booked.amount), euros(planned));
+        Some((Money((booked.amount - planned).0.abs()), text))
+    });
+    if let Some(changed) = largest(changed.collect()) {
+        hints.push(warning("budget", format!("The bank books other amounts than planned: {changed}.")));
+    }
+
+    let not_in_plan: Vec<_> = matching::not_in_plan(plan).collect();
+    if !plan.items.is_empty() && !not_in_plan.is_empty() {
+        let total = Money::from_cents(not_in_plan.iter().map(|stream| stream.monthly()).sum());
+        let named = not_in_plan.iter().map(|stream| (Money::from_cents(stream.monthly()), stream.payee.clone()));
+        let named = largest(named.collect()).unwrap_or_default();
+        let payments = if not_in_plan.len() == 1 { "payment is" } else { "payments are" };
+        let text =
+            format!("{} recurring {payments} not in the plan, {} a month: {named}.", not_in_plan.len(), euros(total));
+        hints.push(note("budget", text));
+    }
+    hints
+}
+
+/// The entries with the largest amounts, and how many more there are.
+fn largest(mut entries: Vec<(Money, String)>) -> Option<String> {
+    entries.sort_by_key(|(amount, _)| std::cmp::Reverse(*amount));
+    let more = entries.len().saturating_sub(NAMED);
+    let named: Vec<_> = entries.into_iter().take(NAMED).map(|(_, text)| text).collect();
+    let more = if more > 0 { format!(" and {more} more") } else { String::new() };
+    (!named.is_empty()).then(|| format!("{}{more}", named.join(", ")))
+}
+
 fn balance_hints(wealth: &WealthView) -> Vec<Hint> {
     let mut hints = Vec::new();
     if !wealth.without_balance.is_empty() {
@@ -193,7 +248,10 @@ mod tests {
     };
 
     use super::{
-        super::model::*,
+        super::{
+            bookings::Booking,
+            model::*,
+        },
         *,
     };
     use crate::{
@@ -269,6 +327,64 @@ mod tests {
     #[test]
     fn a_plan_that_meets_its_targets_has_no_hints() {
         assert_eq!(hints_of(&plan()), []);
+    }
+
+    /// Payees with an amount every month on the 10th, April to September. The last one came in August.
+    fn with_bookings(mut plan: Plan, payees: &[(&str, f64)]) -> Plan {
+        let last = payees.len() - 1;
+        let mut id = 0;
+        for month in 4..=9 {
+            for (index, (payee, euros)) in payees.iter().enumerate() {
+                if month < 9 || index < last {
+                    id += 1;
+                    plan.bookings.push(Booking {
+                        id,
+                        account_id: 1,
+                        day: day(&format!("2026-{month:02}-10")),
+                        amount: amount(-euros),
+                        currency: "EUR".to_string(),
+                        counterparty: Some(payee.to_string()),
+                        ..Default::default()
+                    });
+                }
+            }
+        }
+        // other bookings show that the account is known until today
+        plan.bookings.push(Booking { id: 99, account_id: 1, day: day("2026-09-29"), ..Default::default() });
+        plan.found = Default::default();
+        plan
+    }
+
+    #[test]
+    fn bookings_that_do_not_fit_the_plan_are_named_in_one_hint_per_kind() {
+        let cost = |name: &str, euros: f64| BudgetItem { name: name.to_string(), ..item(ItemKind::Expense, euros) };
+        let mut plan = plan();
+        plan.items[1].data.amount = amount(560.0);
+        let more = [cost("Music", 11.0), cost("Cloud", 15.0), cost("Gym", 14.0)];
+        plan.items.extend((4..).zip(more).map(Row::from));
+        let payees = [("Music", 13.0), ("Cloud", 14.99), ("Paper", 30.0), ("Games", 8.0), ("Gym", 14.0)];
+        let plan = with_bookings(plan, &payees);
+        assert_eq!(
+            hints_of(&plan),
+            [
+                warn("Expected, but not booked: Gym (14.00 €, 2026-09-10)."),
+                warn("The bank books other amounts than planned: Music 13.00 € instead of 11.00 €."),
+                info("2 recurring payments are not in the plan, 38.00 € a month: Paper, Games."),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_hint_names_only_a_few_payments() {
+        let payees = [("Ant", 5.0), ("Bee", 50.0), ("Cat", 9.0), ("Dog", 20.0), ("Elk", 7.0)];
+        let hints = hints_of(&with_bookings(plan(), &payees));
+        assert_eq!(
+            hints,
+            [info("5 recurring payments are not in the plan, 91.00 € a month: Bee, Dog, Cat and 2 more.")]
+        );
+        // without a budget, nothing is missing in it
+        let empty = Plan { items: Vec::new(), ..plan() };
+        assert!(hints_of(&with_bookings(empty, &payees)).iter().all(|(_, text)| !text.contains("recurring")));
     }
 
     #[test]
