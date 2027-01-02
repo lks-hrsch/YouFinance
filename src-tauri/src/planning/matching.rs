@@ -464,18 +464,22 @@ impl<'a> Seeker<'a> {
 
     /// The longest word that the name and the text share. It can be a part of a longer word in one of the two.
     fn shared_word<'b>(&'b self, searchable: &'b str) -> Option<&'b str> {
-        let long = |word: &&str| word.len() >= 5;
-        let of_name = self.name.iter().map(String::as_str).filter(|word| word.len() >= 4);
-        let shared = of_name.flat_map(|name| {
-            let words = searchable.split(' ').filter(move |word| !word.is_empty());
-            words.filter_map(move |word| match () {
-                _ if word == name || (long(&name) && word.contains(name)) => Some(name),
-                _ if long(&word) && name.contains(word) => Some(word),
-                _ => None,
-            })
-        });
-        shared.max_by_key(|word| word.len())
+        shared_word(&self.name, searchable)
     }
+}
+
+fn shared_word<'b>(name: &'b [String], searchable: &'b str) -> Option<&'b str> {
+    let long = |word: &&str| word.len() >= 5;
+    let of_name = name.iter().map(String::as_str).filter(|word| word.len() >= 4);
+    let shared = of_name.flat_map(|name| {
+        let words = searchable.split(' ').filter(move |word| !word.is_empty());
+        words.filter_map(move |word| match () {
+            _ if word == name || (long(&name) && word.contains(name)) => Some(name),
+            _ if long(&word) && name.contains(word) => Some(word),
+            _ => None,
+        })
+    });
+    shared.max_by_key(|word| word.len())
 }
 
 pub fn find(plan: &Plan) -> Found {
@@ -933,8 +937,8 @@ impl SearchState<'_> {
         recent.iter().copied().filter(|position| !is_followed(position)).collect()
     }
 
-    /// When the others paid their part of each split bill the last time. Their transfers name the item and have the amount
-    /// of their part, or for a bill every few months of a monthly share of it.
+    /// When the others paid their part of each split bill the last time. Their transfers name the item or who it is paid to,
+    /// and have the amount of their part, or for a bill every few months of a monthly share of it.
     fn repaid(&self) -> HashMap<i32, Repaid> {
         let split = self.seekers.iter().enumerate().filter(|(_, seeker)| seeker.current.split_by > 1.0);
         split
@@ -959,8 +963,10 @@ impl SearchState<'_> {
         let recent = recent.skip_while(|(_, booking)| booking.day > self.plan.today);
         let mut theirs = recent.take_while(|(_, booking)| booking.day >= since).filter(|(position, booking)| {
             let from_others = booking.amount > Money::ZERO && booking.in_euros() && !booking.own_transfer;
+            let text = &self.texts[*position];
+            let names_it = || seeker.shared_word(text).is_some() || payees.iter().any(|name| shared_word(name, text).is_some());
             // what the payee of the bill sends is a refund
-            from_others && !payees.contains(&payee(booking)) && seeker.shared_word(&self.texts[*position]).is_some()
+            from_others && !payees.contains(&payee(booking)) && names_it()
         });
         let (day, every_month) = theirs.find_map(|(_, booking)| {
             let of_part = |(part, _): &(f64, bool)| apart(booking.amount, Money::from_cents(*part));
@@ -1747,6 +1753,8 @@ mod tests {
     #[case::nearly_the_amount(&[("2026-12-14", 430.0, "Kim Muster", "rent")], Some(4))]
     #[case::for_something_else(&[("2026-12-14", 450.0, "Kim Muster", "holiday")], None)]
     #[case::refund_of_the_bill(&[("2026-12-14", 450.0, "Landlord", "rent")], None)]
+    #[case::names_the_payee(&[("2026-12-14", 450.0, "Kim Muster", "landlord 12/26")], Some(4))]
+    #[case::names_the_payee_with_another_amount(&[("2026-12-14", 45.0, "Kim Muster", "landlord 12/26")], None)]
     #[case::long_ago(&[("2026-08-14", 450.0, "Kim Muster", "rent 08/26")], None)]
     fn the_bookings_say_when_the_others_pay(#[case] paid: &[Short], #[case] expected: Option<i32>) {
         let mut bookings = monthly(&TENTH, -900.0, "Landlord", "Rent");

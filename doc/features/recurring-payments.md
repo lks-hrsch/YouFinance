@@ -101,9 +101,9 @@ What follows from a connection:
 - **Due date.** Used wherever the plan has none. A due date that was entered always wins.
 - **Full amount or share.** For split costs without `debit`, the amount booked answers it, unless it lies in between.
 - **When the others pay.** For split costs debited in full without `others_pay_days_after`, the last transfer of the others
-  answers it: money from somebody else than the payee of the bill, with a word of the item's name in the text and about the
-  amount of their part. For a bill every few months it can also be a monthly share of their part. A transfer older than one
-  interval and 60 days says nothing any more.
+  answers it: money from somebody else than the payee of the bill, with a word of the item's or the payee's name in the text
+  and about the amount of their part. For a bill every few months it can also be a monthly share of their part. A transfer
+  older than one interval and 60 days says nothing any more.
 - **Open bills.** A bill that is booked does not count any more in `reserve_target` and `upcoming_payments`, even if it came
   early. One that is due but not booked still does, for up to 31 days, and it stays the next due date of its item. If the transactions end before the bill, it counts as
   paid after its day, as without transactions.
