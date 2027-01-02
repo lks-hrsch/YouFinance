@@ -72,7 +72,6 @@ function tidy(item: Partial<BudgetItem>): Partial<BudgetItem> {
         ? item.others_pay_days_after
         : undefined,
     paid_by: isIncome ? undefined : item.paid_by,
-    pot: isIncome ? undefined : item.pot,
     shared_with: shared ? item.shared_with : undefined,
     split_by: isIncome ? 1 : item.split_by,
   };
@@ -107,6 +106,15 @@ function othersPayHint(booked?: Booked): string {
   return days === undefined
     ? "Days after the due date, 0 = on the same day"
     : `Can stay empty: ${days} days after the due date the last time`;
+}
+
+function potHint(item: Partial<BudgetItem>, pots: string[]): string {
+  if (item.pot && !pots.includes(item.pot)) {
+    return "A new pot";
+  }
+  return item.kind === ItemKind.Income
+    ? "E.g. a voucher card. Empty: on the main account"
+    : "Empty: stays on the main account";
 }
 
 function foundHint(booked?: Booked): string {
@@ -292,20 +300,14 @@ export default function ItemDialog({
             value={draft.cost_type}
           />
         )}
-        {draft.kind !== ItemKind.Income && (
-          <TextField
-            className={isExpense ? "sm:col-span-2" : "sm:col-span-3"}
-            hint={
-              draft.pot && !pots.includes(draft.pot)
-                ? "A new pot"
-                : "Empty: stays on the main account"
-            }
-            label="Pot"
-            onChange={(pot) => set({ pot })}
-            suggestions={pots}
-            value={draft.pot}
-          />
-        )}
+        <TextField
+          className={isExpense ? "sm:col-span-2" : "sm:col-span-3"}
+          hint={potHint(draft, pots)}
+          label={draft.kind === ItemKind.Income ? "Arrives in the pot" : "Pot"}
+          onChange={(pot) => set({ pot })}
+          suggestions={pots}
+          value={draft.pot}
+        />
       </div>
 
       {isExpense && (

@@ -359,7 +359,7 @@ export interface BudgetItem {
 	others_pay_days_after?: number;
 	/** Somebody else pays all of it: listed, but not part of my budget */
 	paid_by?: string;
-	/** Sub-account that receives my monthly share on payday */
+	/** Sub-account that receives my monthly share on payday. For income: where it arrives, if not on the main account */
 	pot?: string;
 	/** Costs that go on without income: the emergency fund has to cover them */
 	covered_by_emergency_fund?: boolean;
@@ -1113,6 +1113,8 @@ export interface PotTransfer {
 	account?: string;
 	/** Transfer on payday */
 	monthly: Money;
+	/** Income that arrives in the pot itself, e.g. a card the employer tops up. The transfer is that much smaller */
+	arrives_directly?: Money;
 	balance?: Money;
 	balance_date?: Day;
 	cap?: Money;

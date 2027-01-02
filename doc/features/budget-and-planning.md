@@ -43,7 +43,7 @@ follows from that.
 | `essential` | Without it, the item is shown as "extra" and counts as optional |
 | `area` | Area of life, e.g. housing or mobility |
 | `amount`, `interval_months`, `split_by` | The bill as it arrives, how often, and how many people share it |
-| `pot` | Sub-account that receives the monthly share on payday |
+| `pot` | Sub-account that receives the monthly share on payday. For income: where it arrives, if not on the main account |
 | `covered_by_emergency_fund` | Costs that go on without income; their sum is what the emergency fund has to cover per month |
 | `paid_by` | Somebody else pays all of it: listed, but not part of the budget |
 | `valid_from`, `valid_to` | A changed amount is a new version of the item, so past months keep their figures |
@@ -56,7 +56,8 @@ Name, payee and place in the list apply to all versions.
 
 ## Transfers on payday
 
-Every pot receives the monthly shares of its items. Pots can be grouped for one common transfer, belong to an account and have
+Every pot receives the monthly shares of its items. Income that arrives in the pot itself makes the transfer smaller, e.g. a
+fuel card that the employer tops up. Pots can be grouped for one common transfer, belong to an account and have
 a cap. For each pot, the app also shows how much portfolio would pay it forever at the withdrawal rate
 (`monthly × 12 / withdrawal rate`), and how much of that is there already.
 

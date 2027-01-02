@@ -217,11 +217,23 @@ function PotName({
   );
 }
 
+/** Why less is transferred than the items cost. */
+function ArrivesDirectly({ pot }: { pot: PotTransfer }) {
+  return (
+    pot.arrives_directly > 0 && (
+      <p className="tabular-nums">
+        {euro(pot.arrives_directly)} arrives there directly
+      </p>
+    )
+  );
+}
+
 function PotDetails({ pot }: { pot: PotTransfer }) {
   const items = pot.items.map((item) => item.label).join(", ");
   return (
     <div className="space-y-1 pr-2 text-muted-foreground text-xs">
       {items && items !== pot.pot && <p>{items}</p>}
+      <ArrivesDirectly pot={pot} />
       {pot.cap !== undefined && pot.filled !== undefined && (
         <div className="max-w-60 space-y-1 pt-0.5">
           <Meter label={`${pot.pot}: filled`} value={pot.filled} />
@@ -338,9 +350,10 @@ function WideGroup({ group, onEdit }: GroupProps) {
         <tr key={pot.pot}>
           <td className={cn(cell, "pl-4")}>
             <PotName bold={single} onEdit={onEdit} pot={pot} />
-            {pot.note && (
-              <p className="text-muted-foreground text-xs">{pot.note}</p>
-            )}
+            <div className="text-muted-foreground text-xs">
+              <ArrivesDirectly pot={pot} />
+              {pot.note && <p>{pot.note}</p>}
+            </div>
           </td>
           <td className={cn(cell, "text-right font-semibold")}>
             <Amount value={pot.monthly} />

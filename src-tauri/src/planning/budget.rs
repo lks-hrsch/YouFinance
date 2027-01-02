@@ -207,16 +207,22 @@ fn slices<'a>(parts: impl Iterator<Item = (&'a str, f64)>) -> Vec<Slice> {
 
 pub fn transfers(plan: &Plan, month: Month) -> TransfersView {
     let portfolio = portfolio_on(plan, plan.today);
-    let (with_pot, without_pot): (Vec<_>, Vec<_>) = active(plan, month)
-        .filter(|item| item.kind != ItemKind::Income && monthly_share(item) > 0.0)
-        .partition(|item| item.pot.is_some());
+    let (income, costs): (Vec<_>, Vec<_>) =
+        active(plan, month).filter(|item| monthly_share(item) > 0.0).partition(|item| item.kind == ItemKind::Income);
+    let (with_pot, without_pot): (Vec<_>, Vec<_>) = costs.into_iter().partition(|item| item.pot.is_some());
+    // income that arrives in the pot itself does not have to be transferred
+    let arrives_in = |pot: &str| -> f64 {
+        let there = income.iter().filter(|item| item.pot.as_deref().is_some_and(|name| same_name(name, pot)));
+        there.map(|item| monthly_share(item)).sum()
+    };
 
     let pots = grouped(with_pot.iter().map(|item| (item.pot.as_deref().unwrap_or_default(), *item)));
     let pots = pots.iter().map(|(name, items)| {
         let pot = plan.pot(name);
         let group = pot.and_then(|pot| pot.group.as_deref()).unwrap_or(name);
         let pot = pot.map_or_else(|| Pot { name: name.to_string(), ..Default::default() }, |pot| pot.data.clone());
-        (group, (sum(items), pot_transfer(plan, Some(pot), items, portfolio)))
+        let directly = arrives_in(name);
+        (group, ((sum(items) - directly).max(0.0), pot_transfer(plan, Some(pot), items, directly, portfolio)))
     });
     let mut groups: Vec<(f64, TransferGroup)> = grouped(pots)
         .into_iter()
@@ -236,7 +242,7 @@ pub fn transfers(plan: &Plan, month: Month) -> TransfersView {
         groups.push(TransferGroup {
             name: "Main account".to_string(),
             total: stays_on_main_account,
-            pots: vec![pot_transfer(plan, None, &without_pot, portfolio)],
+            pots: vec![pot_transfer(plan, None, &without_pot, 0.0, portfolio)],
         });
     }
     TransfersView {
@@ -253,12 +259,20 @@ fn sum(items: &[&Row<BudgetItem>]) -> f64 {
     items.iter().map(|item| monthly_share(item)).sum()
 }
 
-fn pot_transfer(plan: &Plan, pot: Option<Pot>, items: &[&Row<BudgetItem>], portfolio: Money) -> PotTransfer {
-    let monthly = sum(items);
-    let capital_needed = monthly * 12.0 / plan.settings.withdrawal_rate;
+fn pot_transfer(
+    plan: &Plan,
+    pot: Option<Pot>,
+    items: &[&Row<BudgetItem>],
+    arrives_directly: f64,
+    portfolio: Money,
+) -> PotTransfer {
+    let costs = sum(items);
+    let monthly = (costs - arrives_directly).max(0.0);
+    let capital_needed = costs * 12.0 / plan.settings.withdrawal_rate;
     let covered = round_share((portfolio.cents() / capital_needed).clamp(0.0, 1.0));
     let transfer = PotTransfer {
         monthly: Money::from_cents(monthly),
+        arrives_directly: (arrives_directly > 0.0).then(|| Money::from_cents(arrives_directly)),
         capital_needed: Money::from_cents(capital_needed),
         covered_by_portfolio: Some(covered),
         items: slices(items.iter().map(|item| (item.name.as_str(), monthly_share(item)))),
@@ -301,7 +315,8 @@ fn pot_transfer(plan: &Plan, pot: Option<Pot>, items: &[&Row<BudgetItem>], portf
         cap: pot.cap,
         filled: pot.cap.zip(balance).and_then(|(cap, balance)| balance.share_of(cap)),
         // without the tolerance, 300 / (100 / 3) would take a tenth month
-        months_until_full: missing.map(|missing| (missing.cents() / monthly - 1e-9).ceil().max(0.0) as i32),
+        months_until_full: missing
+            .map(|missing| (missing.cents() / (monthly + arrives_directly) - 1e-9).ceil().max(0.0) as i32),
         note: (!notes.is_empty()).then(|| notes.join(". ")),
         ..transfer
     }
@@ -371,6 +386,8 @@ fn due_months(item: &BudgetItem, year: i32) -> Vec<i32> {
 
 #[cfg(test)]
 mod tests {
+    use rstest::rstest;
+
     use super::*;
 
     fn day(text: &str) -> Day {
@@ -603,6 +620,43 @@ mod tests {
         assert_eq!(cat.covered_by_portfolio, Some(0.555556));
         assert_eq!(view.groups[0].pots[1].covered_by_portfolio, Some(1.0));
         assert_eq!(view.groups[2].pots[0].pot, None);
+    }
+
+    /// A card for fuel that the employer tops up.
+    #[rstest]
+    #[case::part_of_the_costs(30.0, 20.0, 120.0)]
+    #[case::all_of_them(50.0, 0.0, 100.0)]
+    #[case::more_than_needed(80.0, 0.0, 100.0)]
+    fn income_can_arrive_in_a_pot(#[case] voucher: f64, #[case] transfer: f64, #[case] total: f64) {
+        let in_pot = |item: BudgetItem, pot: &str| BudgetItem { pot: Some(pot.to_string()), ..item };
+        let plan = plan([
+            of_kind(ItemKind::Income, "Salary", 2000.0),
+            in_pot(of_kind(ItemKind::Income, "Voucher", voucher), "fuel card "),
+            in_pot(of_kind(ItemKind::Income, "Nothing to pay", 10.0), "Other card"),
+            in_pot(expense("Fuel", 50.0), "Fuel card"),
+            in_pot(expense("Presents", 100.0), "Fun"),
+        ]);
+        let view = transfers(&plan, month("2027-01"));
+        assert_eq!(view.total, euros(total));
+        let pots: Vec<_> = view.groups.iter().flat_map(|group| &group.pots).collect();
+        assert_eq!(pots.iter().map(|pot| pot.pot.as_deref().unwrap()).collect::<Vec<_>>(), ["Fun", "Fuel card"]);
+        assert_eq!((pots[1].monthly, pots[1].arrives_directly), (euros(transfer), Some(euros(voucher))));
+        // without the job, the costs are still there
+        assert_eq!(pots[1].capital_needed, euros(15_000.0)); // 50 * 12 / 4 %
+        assert_eq!((pots[0].monthly, pots[0].arrives_directly), (euros(100.0), None));
+        // it stays an income
+        assert_eq!(totals(&plan, month("2027-01")).income, euros(2010.0 + voucher));
+    }
+
+    #[test]
+    fn what_arrives_directly_fills_a_pot_too() {
+        let in_pot = |item: BudgetItem| BudgetItem { pot: Some("Cat".to_string()), ..item };
+        let mut plan = plan([in_pot(of_kind(ItemKind::Income, "Gift", 150.0)), in_pot(expense("Vet", 100.0))]);
+        let account_name = Some("Cat savings".to_string());
+        plan.pots = rows([Pot { name: "Cat".to_string(), account: account_name, cap: Some(euros(700.0)), ..Default::default() }]);
+        plan.accounts = rows([account("Cat savings", AccountKind::Savings, 400.0)]);
+        let cat = transfers(&plan, month("2027-01")).groups.remove(0).pots.remove(0);
+        assert_eq!((cat.monthly, cat.months_until_full), (euros(0.0), Some(2)));
     }
 
     #[test]

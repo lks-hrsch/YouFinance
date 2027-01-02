@@ -155,6 +155,8 @@ pub struct PotTransfer {
     pub account: Option<String>,
     /// Transfer on payday
     pub monthly: Money,
+    /// Income that arrives in the pot itself, e.g. a card the employer tops up. The transfer is that much smaller
+    pub arrives_directly: Option<Money>,
     pub balance: Option<Money>,
     pub balance_date: Option<Day>,
     pub cap: Option<Money>,

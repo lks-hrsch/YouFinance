@@ -103,7 +103,7 @@ pub struct BudgetItem {
     pub others_pay_days_after: Option<i32>,
     /// Somebody else pays all of it: listed, but not part of my budget
     pub paid_by: Option<String>,
-    /// Sub-account that receives my monthly share on payday
+    /// Sub-account that receives my monthly share on payday. For income: where it arrives, if not on the main account
     pub pot: Option<String>,
     /// Costs that go on without income: the emergency fund has to cover them
     #[serde(default)]
