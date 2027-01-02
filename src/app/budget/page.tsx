@@ -139,7 +139,7 @@ function BillsTab({ month, onEdit }: TabProps) {
   const recurring = useTool("recurring_payments", {});
   return (
     <div className="grid gap-4">
-      <div className="grid items-start gap-4 lg:grid-cols-2">
+      <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)]">
         <Loaded state={reserve}>
           {(data) => (
             <BillsAccount

@@ -100,7 +100,6 @@ export default function BillsAccount({
       : undefined;
   const head = "px-2 py-2 font-medium text-muted-foreground text-xs";
   const cell = "border-t px-2 py-1.5";
-  const othersPay = reserve.items.some((item) => item.paid_by_others_before);
   return (
     <Panel
       description={
@@ -184,15 +183,10 @@ export default function BillsAccount({
                 <th
                   className={cn(head, "text-right")}
                   scope="col"
-                  title="Monthly transfers that still arrive before the bill is due"
+                  title="Monthly transfers, and what the others pay, that still arrive before the bill is due"
                 >
-                  Refills before
+                  Comes in before
                 </th>
-                {othersPay && (
-                  <th className={cn(head, "text-right")} scope="col">
-                    Others pay before
-                  </th>
-                )}
                 <th className={cn(head, "pr-4 text-right")} scope="col">
                   Needed today
                 </th>
@@ -224,15 +218,13 @@ export default function BillsAccount({
                     <span className="text-muted-foreground tabular-nums">
                       {plain(item.refills_before_due)} ×{" "}
                       {euro(item.monthly_share)}
+                      {item.paid_by_others_before > 0 && (
+                        <span className="block text-xs">
+                          + {euro(item.paid_by_others_before)} from others
+                        </span>
+                      )}
                     </span>
                   </td>
-                  {othersPay && (
-                    <td
-                      className={cn(cell, "text-right text-muted-foreground")}
-                    >
-                      <Amount value={item.paid_by_others_before} />
-                    </td>
-                  )}
                   <td className={cn(cell, "pr-4 text-right font-semibold")}>
                     <Amount value={item.target} />
                   </td>

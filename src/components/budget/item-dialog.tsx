@@ -68,7 +68,7 @@ function tidy(item: Partial<BudgetItem>): Partial<BudgetItem> {
     debit: shared ? item.debit : undefined,
     essential: isExpense ? item.essential : true,
     others_pay_days_after:
-      shared && item.debit === Debit.Full
+      shared && item.debit !== Debit.Share
         ? item.others_pay_days_after
         : undefined,
     paid_by: isIncome ? undefined : item.paid_by,
@@ -95,6 +95,18 @@ function dueHint(
 function debitHint(booked?: Booked): string | undefined {
   const shown = DEBITS.find(({ value }) => value === booked?.debit);
   return shown && `From the transactions: ${shown.label.toLowerCase()}`;
+}
+
+/** Not entered, the transactions can show that the full amount is debited and when the others pay. */
+function isPaidBack(item: Partial<BudgetItem>, booked?: Booked): boolean {
+  return isShared(item) && (item.debit ?? booked?.debit) === Debit.Full;
+}
+
+function othersPayHint(booked?: Booked): string {
+  const days = booked?.others_pay_days_after;
+  return days === undefined
+    ? "Days after the due date, 0 = on the same day"
+    : `Can stay empty: ${days} days after the due date the last time`;
 }
 
 function foundHint(booked?: Booked): string {
@@ -135,6 +147,7 @@ export default function ItemDialog({
     !isNew && COST_FIELDS.some((field) => Object.hasOwn(changed, field));
   const isExpense = draft.kind === ItemKind.Expense;
   const shared = isShared(draft);
+  const paidBack = isPaidBack(draft, booked);
   const intervals = [...new Set([...INTERVALS, item.interval_months])].sort(
     (a, b) => a - b
   );
@@ -345,10 +358,10 @@ export default function ItemDialog({
               />
             </>
           )}
-          {shared && draft.debit === Debit.Full && (
+          {paidBack && (
             <NumberField
               className="sm:col-span-3"
-              hint="Days after the due date, 0 = on the same day"
+              hint={othersPayHint(booked)}
               label="The others pay me back after"
               min={0}
               onChange={(others_pay_days_after) =>
@@ -359,11 +372,7 @@ export default function ItemDialog({
             />
           )}
           <TextField
-            className={
-              shared && draft.debit === Debit.Full
-                ? "sm:col-span-3"
-                : "sm:col-span-4"
-            }
+            className={paidBack ? "sm:col-span-3" : "sm:col-span-4"}
             hint="Listed, but not part of my budget"
             label="Somebody else pays all of it"
             onChange={(paid_by) => set({ paid_by })}

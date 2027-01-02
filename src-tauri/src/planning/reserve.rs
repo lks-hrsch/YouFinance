@@ -170,8 +170,8 @@ struct Bill {
     /// Still has to be paid
     open: bool,
     outflow: f64,
-    /// When the others pay their part, and how much
-    others: Option<(Day, f64)>,
+    /// When the others pay their part, and how much. Several times if they pay a share of it every month
+    others: Vec<(Day, f64)>,
 }
 
 /// Bills that matter for the target: past ones the others may still have to pay for, and the open ones, oldest first.
@@ -194,11 +194,15 @@ fn bills(plan: &Plan, versions: &[&Row<BudgetItem>], date: Day) -> Vec<Bill> {
             };
             let outflow = outflow(version);
             let others = outflow - version.amount.cents() / version.split_by;
-            let others = version.others_pay_days_after.filter(|_| others > 0.0).map(|days| {
-                // the others pay after the bill, also if it is late
-                let paid_on = if open { booked_on.max(date) } else { booked_on };
-                (working_day(paid_on.add_days(days.into())), others)
+            // the others pay after the bill, also if it is late
+            let paid_on = if open { booked_on.max(date) } else { booked_on };
+            let parts = parts_of_the_others(plan, version);
+            let days_after = version.others_pay_days_after.filter(|_| others > 0.0);
+            let others = days_after.into_iter().flat_map(|days| {
+                let part = move |n| (working_day(paid_on.add_months(n).add_days(days.into())), others / f64::from(parts));
+                (0..parts).map(part)
             });
+            let others = others.collect();
             bills.push(Bill { date: booked_on, open, outflow, others });
         }
     }
@@ -215,7 +219,7 @@ fn need(
     next_refill: Day,
 ) -> Option<(f64, ReserveItem)> {
     let mut repayments: Vec<(Day, f64)> =
-        bills.iter().filter_map(|bill| bill.others.filter(|(day, _)| *day > date || bill.open)).collect();
+        bills.iter().flat_map(|bill| bill.others.iter().filter(|(day, _)| *day > date || bill.open)).copied().collect();
     repayments.sort_by_key(|(day, _)| *day);
     let mut repayments = repayments.into_iter().peekable();
     let mut refills = refills(refill_day, date).peekable();
@@ -295,12 +299,17 @@ fn missing_details(plan: &Plan, item: &Row<BudgetItem>) -> Vec<ReserveGap> {
     } else {
         "When is it due? The transactions do not show it for certain (payee to find it there, or due_date)"
     };
+    let ask_for_days = if plan.bookings.is_empty() {
+        "How many days after the due date do the others pay their share? (others_pay_days_after)"
+    } else {
+        "How many days after the due date do the others pay their share? No transaction shows it (others_pay_days_after)"
+    };
     [
         (item.due_date.is_none(), ask_for_date),
         (split && item.debit.is_none(), "Does the full bill leave the account, or only my share? (debit)"),
         (
             split && item.debit == Some(Debit::Full) && item.others_pay_days_after.is_none(),
-            "How many days after the due date do the others pay their share? (others_pay_days_after)",
+            ask_for_days,
         ),
     ]
     .into_iter()

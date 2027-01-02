@@ -62,6 +62,8 @@ pub struct Booked {
     pub due_is_rough: bool,
     /// Split costs: what the transactions show, because it is not entered
     pub debit: Option<Debit>,
+    /// Split costs: how many days after the due date the others paid the last time, because it is not entered
+    pub others_pay_days_after: Option<i32>,
     /// Last transaction
     pub last: Day,
     /// Its amount, without sign

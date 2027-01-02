@@ -48,7 +48,7 @@ follows from that.
 | `paid_by` | Somebody else pays all of it: listed, but not part of the budget |
 | `valid_from`, `valid_to` | A changed amount is a new version of the item, so past months keep their figures |
 | `payee` | Identifies the transactions of the item if its name does not, see [Recurring payments](./recurring-payments.md#connection-with-the-budget) |
-| `due_date`, `debit`, `others_pay_days_after` | Needed for the bills account, see below. The first two come from the transactions if they show them |
+| `due_date`, `debit`, `others_pay_days_after` | Needed for the bills account, see below. They come from the transactions if those show them |
 
 The versions of an item never overlap. If the start of a version moves, the end of the one before moves along. A new last day
 ends the item, later versions are removed. Deleting a later version undoes that change, deleting the first one deletes the item.
@@ -82,9 +82,12 @@ This needs the account and its pots, the refill day, a due date for every item a
 leaves the account and when the others pay. **If something is missing, there is no target**, only an amount it has to be at
 least and a list of what is missing.
 
-Due dates come from the plan or, if none is entered, from the [transactions](./recurring-payments.md). Where an item has
-transactions, they also decide whether a bill is paid: one that came early no longer counts, and one that is late still does.
-Without transactions, a due date in the past counts as paid.
+If the others pay their part only after the bill, that part has to be there first. This is also true for monthly bills such as
+rent: my share comes with the refill, and the part of the others is needed on top until they have paid.
+
+Due dates come from the plan or, if none is entered, from the [transactions](./recurring-payments.md), and so does the day on
+which the others pay. Where an item has transactions, they also decide whether a bill is paid: one that came early no longer
+counts, and one that is late still does. Without transactions, a due date in the past counts as paid.
 
 ## Wealth, emergency fund, goals
 

@@ -47,6 +47,8 @@ const LONG_INTERVAL_LATE_DAYS: i64 = OPEN_DAYS;
 pub const OPEN_DAYS: i64 = 31;
 /// Days after the last payment, after which another one to the same payee is a new contract and no final bill
 const BREAK_DAYS: i64 = 120;
+/// Days after a whole interval for which the last payment of the others still says when they pay
+const REPAID_DAYS: i64 = 60;
 const MAX_CANDIDATES: usize = 3;
 
 /// What the bookings say. It is worked out for every question and never stored.
@@ -59,6 +61,16 @@ pub struct Found {
     by_item: HashMap<i32, usize>,
     by_booking: HashMap<i32, usize>,
     by_stream: HashMap<usize, usize>,
+    /// Of split items, by id
+    repaid: HashMap<i32, Repaid>,
+}
+
+/// How the others paid their part of a split bill the last time.
+#[derive(Clone, Copy, Debug)]
+struct Repaid {
+    /// After the due date, or after the same day of the month if they pay every month
+    days_after: i32,
+    every_month: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -122,7 +134,18 @@ pub fn completed(plan: &Plan, item: &Row<BudgetItem>) -> Row<BudgetItem> {
             completed.data.debit = item.debit.or(found.debit);
         }
     }
+    if completed.debit == Some(Debit::Full) {
+        let repaid = plan.found().repaid.get(&item.id).map(|repaid| repaid.days_after);
+        completed.data.others_pay_days_after = item.others_pay_days_after.or(repaid);
+    }
     completed
+}
+
+/// In how many monthly parts the others pay for a bill.
+pub fn parts_of_the_others(plan: &Plan, item: &Row<BudgetItem>) -> i32 {
+    let entered = plan.item(item.id).is_some_and(|item| item.others_pay_days_after.is_some());
+    let every_month = plan.found().repaid.get(&item.id).is_some_and(|repaid| repaid.every_month);
+    if every_month && !entered { item.interval_months } else { 1 }
 }
 
 /// The due date is not entered, but taken from the bookings.
@@ -253,6 +276,7 @@ pub fn booked(plan: &Plan, item: &Row<BudgetItem>) -> Option<Booked> {
         due_date,
         due_is_rough: due_date.is_some() && seen_once && item.interval_months >= 6,
         debit: completed.data.debit.filter(|_| item.debit.is_none()),
+        others_pay_days_after: completed.data.others_pay_days_after.filter(|_| item.others_pay_days_after.is_none()),
         last: last.day,
         amount,
         varies: stream.is_some_and(|stream| stream.varies),
@@ -277,7 +301,9 @@ pub fn shown_name(booking: &Booking) -> String {
 fn planned_otherwise(plan: &Plan, item: &Row<BudgetItem>, found: &Match) -> Option<Money> {
     let last = found.bookings.last().map(|index| &plan.bookings[*index])?;
     let stream = found.stream.map(|stream| &plan.found().streams[stream]);
-    if !found.regular || stream.is_some_and(|stream| stream.varies) {
+    // nothing was booked for a version that starts later
+    let starts_later = item.valid_from.is_some_and(|start| start > last.day);
+    if !found.regular || starts_later || stream.is_some_and(|stream| stream.varies) {
         return None;
     }
     let booked = stream.map_or(Money(last.amount.0.abs()), |stream| stream.usual_amount);
@@ -671,9 +697,9 @@ impl SearchState<'_> {
 
     /// The weakest evidence: only if nothing else fits either of the two.
     fn by_amount(&mut self) {
-        let pairs = self.pairs(|seeker, stream, _| {
+        let pairs = self.pairs(|seeker, stream, last| {
             let open = seeker.rules.is_empty() && seeker.in_force && seeker.is_bill() && !stream.has_ended();
-            (open && seeker.amount_of(stream).0 == 3).then_some(0)
+            (open && seeker.amount_of(stream).0 == 3 && !self.is_of_another(seeker, last)).then_some(0)
         });
         let single = |pair: &&(usize, usize, i32)| {
             pairs.iter().filter(|other| other.0 == pair.0 || other.1 == pair.1).count() == 1
@@ -907,8 +933,59 @@ impl SearchState<'_> {
         recent.iter().copied().filter(|position| !is_followed(position)).collect()
     }
 
+    /// When the others paid their part of each split bill the last time. Their transfers name the item and have the amount
+    /// of their part, or for a bill every few months of a monthly share of it.
+    fn repaid(&self) -> HashMap<i32, Repaid> {
+        let split = self.seekers.iter().enumerate().filter(|(_, seeker)| seeker.current.split_by > 1.0);
+        split
+            .filter_map(|(index, seeker)| Some((seeker, self.repaid_for(seeker, self.matched.get(&index))?)))
+            .flat_map(|(seeker, repaid)| seeker.versions.iter().map(move |version| (version.id, repaid)))
+            .collect()
+    }
+
+    fn repaid_for(&self, seeker: &Seeker, found: Option<&Match>) -> Option<Repaid> {
+        let item = seeker.current;
+        let by_bookings = found.filter(|found| found.interval == item.interval_months).and_then(|found| found.due_date);
+        let due = item.due_date.or(by_bookings)?;
+        let others = item.amount.cents() - item.amount.cents() / item.split_by;
+        let monthly = (2..=12).contains(&item.interval_months).then(|| others / f64::from(item.interval_months));
+        let parts = [Some((others, false)), monthly.map(|part| (part, true))];
+
+        let payee = |booking: &Booking| payee_words(booking.counterparty.as_deref().unwrap_or_default());
+        let payees: HashSet<_> = found.iter().flat_map(|found| &found.bookings).collect();
+        let payees: HashSet<_> = payees.into_iter().map(|position| payee(&self.plan.bookings[*position])).collect();
+        let since = self.plan.today.add_months(-item.interval_months).add_days(-REPAID_DAYS);
+        let recent = self.plan.bookings.iter().enumerate().rev();
+        let recent = recent.skip_while(|(_, booking)| booking.day > self.plan.today);
+        let mut theirs = recent.take_while(|(_, booking)| booking.day >= since).filter(|(position, booking)| {
+            let from_others = booking.amount > Money::ZERO && booking.in_euros() && !booking.own_transfer;
+            // what the payee of the bill sends is a refund
+            from_others && !payees.contains(&payee(booking)) && seeker.shared_word(&self.texts[*position]).is_some()
+        });
+        let (day, every_month) = theirs.find_map(|(_, booking)| {
+            let of_part = |(part, _): &(f64, bool)| apart(booking.amount, Money::from_cents(*part));
+            let fitting = parts.into_iter().flatten().filter(|part| of_part(part) <= NEAR);
+            fitting.min_by(|a, b| of_part(a).total_cmp(&of_part(b))).map(|(_, every_month)| (booking.day, every_month))
+        })?;
+        let interval_months = if every_month { 1 } else { item.interval_months };
+        let bills = BudgetItem { due_date: Some(due), interval_months, valid_from: None, valid_to: None, ..item.data.clone() };
+        let bill = due_dates(&bills, day.add_months(-interval_months)).take_while(|due| *due <= day).last()?;
+        Some(Repaid { days_after: (day.0 - bill.0).num_days().try_into().ok()?, every_month })
+    }
+
+    /// Only the amount fits, and the text names another item, so there is no reason to ask about this one.
+    fn is_of_another(&self, seeker: &Seeker, position: usize) -> bool {
+        let text = &self.texts[position];
+        seeker.shared_word(text).is_none()
+            && !self.follows_rules(seeker, position)
+            && self.seekers.iter().any(|other| {
+                other.current.id != seeker.current.id && other.in_force && other.is_named(text) && self.fit(other, position) >= 1
+            })
+    }
+
     fn found(self) -> Found {
         let open = self.open_items();
+        let repaid = self.repaid();
         let matches: Vec<Match> = self.matched.into_values().collect();
         let by_item = matches.iter().enumerate().flat_map(|(at, found)| found.items.iter().map(move |id| (*id, at)));
         let by_position: HashMap<usize, usize> = matches
@@ -927,6 +1004,7 @@ impl SearchState<'_> {
             streams: self.streams,
             open,
             matches,
+            repaid,
         }
     }
 
@@ -983,6 +1061,9 @@ impl SearchState<'_> {
     /// With points for how good it is.
     fn stream_candidate(&self, seeker: &Seeker, position: usize) -> Option<(i32, Candidate)> {
         let (stream, last) = (&self.streams[position], self.last[position]);
+        if self.is_of_another(seeker, last) {
+            return None;
+        }
         let last_text = &self.texts[last];
         let last = &self.plan.bookings[last];
         let (points, reason) = possible(seeker, stream, last, last_text)?;
@@ -1009,7 +1090,9 @@ impl SearchState<'_> {
             return None;
         }
         let word = seeker.shared_word(&self.texts[position]);
-        if fit < 3 && word.is_none() {
+        // the amount alone says little, and nothing at all on an account that does not pay these bills
+        let other_account = seeker.account.is_some_and(|account| account != booking.account_id);
+        if word.is_none() && (fit < 3 || other_account || self.is_of_another(seeker, position)) {
             return None;
         }
         let amounts = if fit == 3 { "same amount" } else { "similar amount" };
@@ -1082,7 +1165,10 @@ fn possible(seeker: &Seeker, stream: &Stream, last: &Booking, text: &str) -> Opt
         })
         .min_by(|a, b| a.0.total_cmp(&b.0))?;
     let same_per_month = !same_rhythm && days_apart < 1.01;
-    let likely = by_rule || fit == 3 || same_per_month || (fit == 2 && same_rhythm) || (word.is_some() && fit >= 1);
+    // about the same amount says something on the account that pays the item, and nothing elsewhere
+    let its_account = [Some(stream.account_id), stream.other_account].contains(&seeker.account);
+    let similar = fit == 2 && same_rhythm && (seeker.account.is_none() || its_account);
+    let likely = by_rule || fit == 3 || same_per_month || similar || (word.is_some() && fit >= 1);
     if !likely {
         return None;
     }
@@ -1388,6 +1474,40 @@ mod tests {
         assert_eq!(of(&three, 2).unwrap().payee, "Nordnetz");
     }
 
+    /// The same amount alone is no reason to ask.
+    #[rstest]
+    #[case::bills_account("Nordnetz", 1, &["2026-11-25"], 1)]
+    #[case::another_account("City trains", 2, &["2026-11-25"], 0)]
+    #[case::every_year("Nordnetz", 1, &["2024-11-20", "2025-11-20", "2026-11-25"], 1)]
+    #[case::every_year_elsewhere("City restaurant", 2, &["2024-11-20", "2025-11-20", "2026-11-25"], 0)]
+    // the text names another item, whose amount has changed
+    #[case::of_another_item("Nordschutz Liability", 1, &["2024-11-20", "2025-11-20", "2026-11-25"], 0)]
+    fn far_fetched_payments_are_no_candidates(
+        #[case] payee: &str,
+        #[case] account: i32,
+        #[case] days: &[&str],
+        #[case] expected: usize,
+    ) {
+        let in_pot = |item: BudgetItem| BudgetItem { pot: Some("Bills".to_string()), ..item };
+        let items = [in_pot(cost("Garage costs", 65.0, 12)), in_pot(cost("Liability", 45.0, 12))];
+        let amount = if days.len() > 1 { -68.0 } else { -65.0 };
+        let mut plan = plan(items, &monthly(days, amount, payee, ""));
+        plan.bookings.iter_mut().for_each(|one| one.account_id = account);
+        plan.settings.reserve_account = Some("Main".to_string());
+        plan.settings.reserve_pots = vec!["Bills".to_string()];
+        plan.found = Default::default();
+        let open = plan.found().open.iter().find(|item| item.name == "Garage costs").unwrap();
+        assert_eq!(open.candidates.len(), expected, "{open:?}");
+    }
+
+    #[rstest]
+    #[case::only_the_amount("Nordnetz", true)]
+    #[case::of_another_item("Nordschutz Liability", false)]
+    fn the_same_amount_is_no_evidence_if_the_text_names_another_item(#[case] payee: &str, #[case] expected: bool) {
+        let items = [cost("Garage costs", 65.0, 1), cost("Liability", 45.0, 1)];
+        assert_eq!(of(&plan(items, &monthly(&TENTH, -65.0, payee, "")), 1).is_some(), expected);
+    }
+
     #[test]
     fn two_contracts_of_one_payee_are_told_apart_by_the_amount() {
         let mut bookings = monthly(&TENTH, -12.5, "Nordschutz", "Beitrag");
@@ -1612,6 +1732,59 @@ mod tests {
         assert_eq!(of(&plan([item], &monthly(&TENTH, amount, "Nordnetz AG", "")), 1).unwrap().debit, debit);
     }
 
+    // --- when the others pay ---
+
+    /// A rent of 900 € for two, debited on the 10th.
+    fn rent() -> BudgetItem {
+        BudgetItem { split_by: 2.0, pot: Some("Bills".to_string()), ..cost("Rent", 900.0, 1) }
+    }
+
+    #[rstest]
+    #[case::the_last_time_counts(&[("2026-11-12", 450.0, "Kim Muster", "rent 11/26"), ("2026-12-14", 450.0, "Kim Muster", "rent 12/26")], Some(4))]
+    #[case::not_yet_this_month(&[("2026-11-28", 450.0, "Kim Muster", "rent 11/26")], Some(18))]
+    #[case::before_the_due_date(&[("2026-12-08", 450.0, "Kim Muster", "rent 12/26")], Some(28))]
+    #[case::another_amount(&[("2026-12-14", 450.0, "Kim Muster", "rent"), ("2026-12-15", 45.0, "Kim Muster", "rent a bike")], Some(4))]
+    #[case::nearly_the_amount(&[("2026-12-14", 430.0, "Kim Muster", "rent")], Some(4))]
+    #[case::for_something_else(&[("2026-12-14", 450.0, "Kim Muster", "holiday")], None)]
+    #[case::refund_of_the_bill(&[("2026-12-14", 450.0, "Landlord", "rent")], None)]
+    #[case::long_ago(&[("2026-08-14", 450.0, "Kim Muster", "rent 08/26")], None)]
+    fn the_bookings_say_when_the_others_pay(#[case] paid: &[Short], #[case] expected: Option<i32>) {
+        let mut bookings = monthly(&TENTH, -900.0, "Landlord", "Rent");
+        bookings.extend_from_slice(paid);
+        let found = plan([rent()], &bookings);
+        assert_eq!(of(&found, 1).unwrap().others_pay_days_after, expected);
+        // what is entered wins
+        let entered = plan([BudgetItem { others_pay_days_after: Some(7), ..rent() }], &bookings);
+        assert_eq!(of(&entered, 1).unwrap().others_pay_days_after, None);
+        assert_eq!(completed(&entered, entered.item(1).unwrap()).others_pay_days_after, Some(7));
+    }
+
+    #[test]
+    fn a_due_date_that_is_entered_counts_for_the_others_too() {
+        let mut bookings = monthly(&TENTH, -900.0, "Landlord", "Rent");
+        bookings.push(("2026-12-15", 450.0, "Kim Muster", "rent 12/26"));
+        let plan = plan([BudgetItem { due_date: Some(day("2027-01-04")), ..rent() }], &bookings);
+        assert_eq!(of(&plan, 1).unwrap().others_pay_days_after, Some(11));
+    }
+
+    /// 90 € every three months, half of it from somebody else.
+    #[rstest]
+    // the other half came at once; two of three refills are still to come, each with a third of my half
+    #[case::with_the_bill(&[("2026-11-18", 45.0)], 60.0)]
+    // a third of the other half came, and two thirds still come before the next bill
+    #[case::every_month(&[("2026-11-18", 15.0)], 30.0)]
+    #[case::every_month_since_long(&[("2026-09-18", 15.0), ("2026-10-18", 15.0), ("2026-11-18", 15.0)], 30.0)]
+    fn the_others_can_pay_every_month(#[case] paid: &[(&str, f64)], #[case] target: f64) {
+        let mut bookings = QUARTERS.to_vec();
+        bookings.extend(paid.iter().map(|(date, amount)| (*date, *amount, "Kim Muster", "broadcasting")));
+        let mut plan = quarterly(&bookings, "2026-12-10");
+        plan.items[0].data.split_by = 2.0;
+        plan.bookings.sort_by_key(|booking| booking.day);
+        plan.found = Default::default();
+        let view = reserve_target(&plan, plan.today);
+        assert_eq!((view.missing.len(), view.target), (0, Some(euros(target))), "{view:?}");
+    }
+
     #[rstest]
     #[case::yearly_once(12, &["2026-05-04"], Some(true))]
     #[case::yearly_twice(12, &["2025-06-20", "2026-05-04"], Some(false))]
@@ -1745,6 +1918,14 @@ mod tests {
         assert_eq!((old.transactions.len(), new.transactions.len()), (5, 5));
         assert_eq!((new.amount_before, new.changed_on), (Some(euros(11.0)), Some(day("2026-11-10"))));
         assert_eq!(new.planned_amount, None);
+    }
+
+    #[test]
+    fn a_version_without_a_bill_so_far_is_not_contradicted() {
+        let old = BudgetItem { valid_to: Some(day("2026-11-30")), ..cost("Garage costs", 60.0, 12) };
+        let new = BudgetItem { valid_from: Some(day("2026-12-01")), ..cost("Garage costs", 110.0, 12) };
+        let plan = plan([old, new], &[("2026-10-08", -55.0, "Garage costs", "")]);
+        assert_eq!([1, 2].map(|id| of(&plan, id).unwrap().planned_amount), [Some(euros(60.0)), None]);
     }
 
     #[test]

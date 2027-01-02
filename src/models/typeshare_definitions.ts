@@ -192,6 +192,8 @@ export interface Booked {
 	due_is_rough: boolean;
 	/** Split costs: what the transactions show, because it is not entered */
 	debit?: Debit;
+	/** Split costs: how many days after the due date the others paid the last time, because it is not entered */
+	others_pay_days_after?: number;
 	/** Last transaction */
 	last: Day;
 	/** Its amount, without sign */

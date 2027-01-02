@@ -93,12 +93,17 @@ to the same payee is a new contract only if it comes at least 120 days later and
 for a final bill. That one belongs to the item, like the bills of earlier years, but it does not say when the next one is due.
 
 What is ambiguous is not connected. `recurring_payments` lists it with candidates and reasons, so that you or your agent can
-decide and set `payee`.
+decide and set `payee`. If only the amount fits, a payment is no candidate if its text has the name of another item, or if it
+was booked on another account than the one that pays the item, unless the amount is exact and comes back in a rhythm.
 
 What follows from a connection:
 
 - **Due date.** Used wherever the plan has none. A due date that was entered always wins.
 - **Full amount or share.** For split costs without `debit`, the amount booked answers it, unless it lies in between.
+- **When the others pay.** For split costs debited in full without `others_pay_days_after`, the last transfer of the others
+  answers it: money from somebody else than the payee of the bill, with a word of the item's name in the text and about the
+  amount of their part. For a bill every few months it can also be a monthly share of their part. A transfer older than one
+  interval and 60 days says nothing any more.
 - **Open bills.** A bill that is booked does not count any more in `reserve_target` and `upcoming_payments`, even if it came
   early. One that is due but not booked still does, for up to 31 days, and it stays the next due date of its item. If the transactions end before the bill, it counts as
   paid after its day, as without transactions.
