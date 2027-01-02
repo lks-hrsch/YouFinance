@@ -254,7 +254,8 @@ pub static TOOLS: &[Tool] = &[
     Tool {
         name: "wealth",
         description: "Net worth on a day: all accounts with balances, joint accounts (shown, not counted), things that lose \
-                      value, limits, emergency fund with its sources and how many months it covers, and the history.",
+                      value, limits, emergency fund with its sources and how many months it covers, and the history: every month end since the \
+                      first balance or booking, without things. unknown_before names accounts that are missing before a day.",
         access: Access::Read,
         schema: schema_of::<DayInput>,
         run: |connection, arguments| {

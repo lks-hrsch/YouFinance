@@ -23,6 +23,8 @@ interface LineChartProps {
   months: Month[];
   /** What the chart shows, for screen readers */
   title: string;
+  /** So many points from the start are drawn dashed, because something is missing in them */
+  uncertain?: number;
 }
 
 const LEFT = 44;
@@ -77,6 +79,7 @@ export default function LineChart({
   lines,
   months,
   title,
+  uncertain = 0,
 }: LineChartProps) {
   const [asTable, setAsTable] = useState(false);
   return (
@@ -108,13 +111,23 @@ export default function LineChart({
       {asTable ? (
         <Figures height={height} lines={lines} months={months} />
       ) : (
-        <Plot height={height} lines={lines} months={months} title={title} />
+        <Plot
+          height={height}
+          lines={lines}
+          months={months}
+          title={title}
+          uncertain={uncertain}
+        />
       )}
     </figure>
   );
 }
 
-function Figures({ height, lines, months }: Omit<LineChartProps, "title">) {
+function Figures({
+  height,
+  lines,
+  months,
+}: Pick<LineChartProps, "height" | "lines" | "months">) {
   return (
     <div className="overflow-auto" style={{ height }}>
       <table className="w-full text-[13px] tabular-nums">
@@ -145,25 +158,27 @@ function Figures({ height, lines, months }: Omit<LineChartProps, "title">) {
   );
 }
 
-/** Evenly chosen points whose names fit next to each other, counted from the last one. */
+/**
+ * Evenly chosen points whose names fit next to each other, counted from the
+ * last one. Over a long time these are the first points of the years.
+ */
 function axisLabels(months: Month[], width: number) {
-  const span = monthIndex(months.at(-1)) - monthIndex(months[0]);
-  const names = months.map((month) =>
-    span >= LONG ? month.slice(0, 4) : shortMonth(month)
-  );
-  const every = Math.max(
-    1,
-    Math.ceil(months.length / Math.max(width / LABEL_WIDTH, 1))
-  );
-  return names
-    .map((name, index) => ({ index, name }))
+  const long = monthIndex(months.at(-1)) - monthIndex(months[0]) >= LONG;
+  const year = (month: Month) => month.slice(0, 4);
+  const points = months
+    .map((month, index) => ({
+      index,
+      name: long ? year(month) : shortMonth(month),
+    }))
     .filter(
       ({ index, name }) =>
-        (months.length - 1 - index) % every === 0 && name !== names[index + 1]
+        !long || (index > 0 && name !== year(months[index - 1]))
     );
+  const every = Math.ceil(points.length / Math.max(width / LABEL_WIDTH, 1));
+  return points.filter((_, at) => (points.length - 1 - at) % every === 0);
 }
 
-function Plot({ height, lines, months, title }: LineChartProps) {
+function Plot({ height, lines, months, title, uncertain }: LineChartProps) {
   const { ref, width } = useWidth();
   const [active, setActive] = useState<number>();
   const last = months.length - 1;
@@ -178,9 +193,11 @@ function Plot({ height, lines, months, title }: LineChartProps) {
     LEFT + ((monthIndex(months[index]) - start) / span) * plotWidth;
   const y = (value: number) =>
     TOP + (1 - (value - bottom) / (top - bottom)) * plotHeight;
-  const path = (values: Money[]) =>
+  const path = (values: Money[], from = 0) =>
     values
-      .map((value, index) => `${index ? "L" : "M"}${x(index)},${y(value)}`)
+      .map(
+        (value, index) => `${index ? "L" : "M"}${x(from + index)},${y(value)}`
+      )
       .join("");
 
   const follow = (event: PointerEvent<SVGSVGElement>) => {
@@ -278,13 +295,23 @@ function Plot({ height, lines, months, title }: LineChartProps) {
         {[...lines].reverse().map((line) => (
           <g key={line.label}>
             <path
-              d={path(line.values)}
+              d={path(line.values.slice(uncertain), uncertain)}
               fill="none"
               stroke={line.color}
               strokeLinecap="round"
               strokeLinejoin="round"
               strokeWidth={2}
             />
+            {uncertain > 0 && (
+              <path
+                d={path(line.values.slice(0, uncertain + 1))}
+                fill="none"
+                stroke={line.color}
+                strokeDasharray="4 4"
+                strokeLinejoin="round"
+                strokeWidth={2}
+              />
+            )}
             <circle
               cx={x(active ?? last)}
               cy={y(line.values[active ?? last])}

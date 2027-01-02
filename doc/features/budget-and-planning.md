@@ -26,6 +26,11 @@ day. An account with imported statements also takes them from the balance after 
 recorded balance is worth the sum of its positions. Transactions themselves are
 [a topic of their own](./recurring-payments.md).
 
+Between and before the known balances, the app counts from the transactions, so the history goes back to the first booking.
+This works for accounts with money in euros only: what a depot was worth in the past has to be recorded. To add an account
+that no longer exists, import its transactions and record a balance of zero on the day it was closed. It then counts in the
+past, and is listed in one line below the accounts from five weeks after that day.
+
 ## Budget items
 
 An item has an amount, an interval and a number of people. **My monthly share = amount / interval / people.** Everything else
@@ -84,6 +89,10 @@ Without transactions, a due date in the past counts as paid.
 ## Wealth, emergency fund, goals
 
 - **Net worth** = accounts + depots − loans + things you own at the value you entered. Joint accounts are shown but not counted.
+- **The history** has every month end since the first known balance or booking. It leaves out the things you own, because
+  nobody knows what they were worth, so it ends below the net worth of today. Months in which an account that held money is
+  missing are dashed, and the accounts are named. An account whose first balance is zero was new and leaves no gap, and
+  neither does one with less than 1 % of everything.
 - **Emergency fund** = accounts and single positions marked for it, e.g. a money market fund inside a depot.
 - **Loans** are calculated from the remaining debt, interest rate and monthly payment.
 - **Goals** are steps in order, goals for a year, and milestones. One with a metric (portfolio, net worth, emergency fund, debts)

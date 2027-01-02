@@ -13,6 +13,7 @@ use super::{
 };
 
 const UPCOMING_DAYS: i64 = 60;
+const HISTORY_MONTHS: usize = 24;
 /// Payments named in one hint
 const NAMED: usize = 3;
 /// A plan with rounded amounts is no mistake
@@ -24,7 +25,7 @@ const ALLOWANCE_REMINDER_MONTH: i32 = 10;
 pub fn overview(plan: &Plan, month: Month) -> OverviewView {
     let today = plan.today;
     let budget = budget::budget(plan, month);
-    let wealth = if month == today.month() {
+    let mut wealth = if month == today.month() {
         wealth::wealth_with(plan, today, &budget.totals)
     } else {
         wealth::wealth(plan, today)
@@ -37,6 +38,9 @@ pub fn overview(plan: &Plan, month: Month) -> OverviewView {
         .filter(|goal| goal.kind == GoalKind::Step)
         .map(|goal| goals::goal_view(goal, &wealth))
         .find(|goal| !goal.reached);
+
+    let earlier = wealth.history.len().saturating_sub(HISTORY_MONTHS);
+    wealth.history.drain(..earlier);
 
     OverviewView {
         month,
@@ -519,7 +523,7 @@ mod tests {
         assert_eq!(cents(&view["net_worth"]), 3_656_962);
         let owned: i64 = ["liquid", "portfolio", "assets", "other"].iter().map(|name| cents(&view[*name])).sum();
         assert_eq!(cents(&view["net_worth"]), owned - cents(&view["debts"]));
-        assert_eq!(view["history"].as_array().unwrap().last().unwrap()["net_worth"], view["net_worth"]);
+        assert_eq!(view["history"].as_array().unwrap().last().unwrap()["month"], json!(Day::today().month()));
         assert_eq!(view["shared_accounts"][0]["name"], "Shared flat account");
 
         let plan = store::load(&mut connection, day("2027-01-01")).unwrap();

@@ -123,7 +123,7 @@ neither the app nor installed fonts.
 | --- | --- |
 | `expenses` | Expenses by area of life |
 | `budget` | How income is spent, saved and left over |
-| `net_worth` | Net worth and portfolio over the last 24 months |
+| `net_worth` | Net worth without things and portfolio, at every month end since the first balance or booking |
 | `forecast` | The portfolio until the next milestones; with `monthly_saving`, compared with the plan |
 | `breakdown` | The largest parts of the portfolio; `by` company, fund, country, sector or asset_class |
 | `emergency_fund` | How many months it covers, and the target |

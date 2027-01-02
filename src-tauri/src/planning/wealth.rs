@@ -10,10 +10,10 @@ use super::{
     views::*,
 };
 
-const OUTDATED_AFTER_DAYS: i64 = 35;
-const HISTORY_MONTHS: i32 = 24;
 const COVERAGE_MONTHS: i32 = 12;
 const MAX_LOAN_MONTHS: i32 = 600;
+/// An account that starts with less than this part of everything is no gap in the history
+const NEGLIGIBLE: f64 = 0.01;
 
 /// What an account counts as, in display order.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -83,11 +83,16 @@ pub fn account_view(account: &Row<Account>, day: Day) -> AccountView {
         emergency_fund: account.emergency_fund,
         shared: account.shared,
         hidden: account.hidden,
+        closed: account.is_closed_on(day),
         interest_rate: account.interest_rate,
         monthly_payment: account.monthly_payment,
         payment_from: account.payment_from,
         note: account.note.clone(),
     }
+}
+
+fn outdated_before(day: Day) -> Day {
+    day.add_days(-OUTDATED_AFTER_DAYS)
 }
 
 pub fn wealth(plan: &Plan, date: Day) -> WealthView {
@@ -99,7 +104,6 @@ pub(super) fn wealth_with(plan: &Plan, date: Day, totals: &BudgetTotals) -> Weal
     let sums = Sums::on(plan, date);
     let assets: Money = plan.assets.iter().map(|asset| asset.value).sum();
     let net_worth = sums.net_worth(assets);
-    let outdated_before = date.add_days(-OUTDATED_AFTER_DAYS);
 
     let mut accounts: Vec<_> = plan.accounts.iter().map(|account| account_view(account, date)).collect();
     accounts.sort_by_key(|account| {
@@ -109,6 +113,7 @@ pub(super) fn wealth_with(plan: &Plan, date: Day, totals: &BudgetTotals) -> Weal
     let without_balance = accounts.iter().filter(|account| account.balance.is_none());
     let outdated = accounts
         .iter()
+        .filter(|account| !account.closed)
         .filter_map(|account| {
             Some(OutdatedBalance {
                 account_id: account.id,
@@ -116,7 +121,7 @@ pub(super) fn wealth_with(plan: &Plan, date: Day, totals: &BudgetTotals) -> Weal
                 balance_date: account.balance_date?,
             })
         })
-        .filter(|balance| balance.balance_date < outdated_before)
+        .filter(|balance| balance.balance_date < outdated_before(date))
         .collect();
 
     WealthView {
@@ -135,7 +140,8 @@ pub(super) fn wealth_with(plan: &Plan, date: Day, totals: &BudgetTotals) -> Weal
         yearly_loss: Money::from_cents(yearly_loss(plan)),
         ratios: ratios(plan, assets, net_worth, totals.income),
         emergency_fund: emergency_fund_with(plan, date, totals.emergency_need),
-        history: history(plan, date, assets),
+        history: history(plan, date),
+        unknown_before: unknown_before(plan),
     }
 }
 
@@ -222,29 +228,47 @@ fn emergency_fund_with(plan: &Plan, date: Day, monthly_need: Money) -> Emergency
     }
 }
 
-/// Net worth at each month end. Past values of assets are not known, so they count at the value that was entered.
-fn history(plan: &Plan, date: Day, assets: Money) -> Vec<WealthPoint> {
-    // joint accounts do not count, so a missing balance there leaves no gap
-    let first_balances: Vec<Day> = plan
+/// Accounts that held money before their first known balance, so that the months before are too low or too high. Joint
+/// accounts do not count, nothing is missing without them.
+fn unknown_before(plan: &Plan) -> Vec<AccountStart> {
+    let missing = |first: &Balance| {
+        let sums = Sums::on(plan, first.date);
+        let everything = sums.liquid + sums.portfolio + sums.debts + sums.other;
+        first.amount.cents().abs() > everything.cents().abs() * NEGLIGIBLE
+    };
+    let mut starts: Vec<_> = plan
         .accounts
         .iter()
         .filter(|account| !account.shared)
-        .filter_map(|account| Some(account.balances.first()?.date))
+        .filter_map(|account| {
+            let first = account.balances.first().filter(|first| missing(first))?;
+            Some(AccountStart { account_id: account.id, name: account.name.clone(), from: first.date })
+        })
         .collect();
-    let Some(first) = first_balances.iter().min() else { return Vec::new() };
+    starts.sort_by_key(|start| Reverse(start.from));
+    starts
+}
 
-    let mut points: Vec<WealthPoint> = (0..HISTORY_MONTHS)
+/// Each month end since the first balance. What things were worth in the past is not known, so they are left out.
+fn history(plan: &Plan, date: Day) -> Vec<WealthPoint> {
+    let counted = plan.accounts.iter().filter(|account| !account.shared);
+    let Some(first) = counted.filter_map(|account| Some(account.balances.first()?.date)).min() else {
+        return Vec::new();
+    };
+    let complete_from = unknown_before(plan).first().map(|start| start.from);
+
+    let mut points: Vec<WealthPoint> = (0..)
         .map(|back| date.month().add(-back))
         .map(|month| (month, month.last().min(date)))
-        .take_while(|(_, day)| day >= first)
+        .take_while(|(_, day)| *day >= first)
         .map(|(month, day)| {
             let sums = Sums::on(plan, day);
             WealthPoint {
                 month,
-                net_worth: sums.net_worth(assets),
+                without_assets: sums.net_worth(Money::ZERO),
                 portfolio: sums.portfolio,
                 debts: sums.debts,
-                incomplete: first_balances.iter().any(|first| *first > day),
+                incomplete: complete_from.is_some_and(|from| from > day),
             }
         })
         .collect();
@@ -532,20 +556,69 @@ mod tests {
         plan.assets = rows(vec![asset("tech", 10.0, 0.3)]);
         let history = wealth(&plan, day(TODAY)).history;
         let found: Vec<_> =
-            history.iter().map(|point| (point.month.to_string(), point.net_worth, point.incomplete)).collect();
+            history.iter().map(|point| (point.month.to_string(), point.without_assets, point.incomplete)).collect();
         assert_eq!(
             found,
             [
-                ("2026-03".to_string(), euros(110.0), true),
-                ("2026-04".to_string(), euros(110.0), true),
-                ("2026-05".to_string(), euros(1160.0), false),
-                ("2026-06".to_string(), euros(1160.0), false),
+                ("2026-03".to_string(), euros(100.0), true),
+                ("2026-04".to_string(), euros(100.0), true),
+                ("2026-05".to_string(), euros(1150.0), false),
+                ("2026-06".to_string(), euros(1150.0), false),
             ]
         );
+        let view = wealth(&plan, day(TODAY));
+        assert_eq!(view.net_worth, euros(1160.0));
+        let start = |id, name: &str, from| AccountStart { account_id: id, name: name.to_string(), from: day(from) };
+        assert_eq!(view.unknown_before, [start(2, "Depot", "2026-05-31"), start(1, "Savings", "2026-03-31")]);
 
-        plan.accounts[0].data.balances[0].date = day("2020-01-01");
+        plan.accounts[0].data.balances[0].date = day("1998-01-01");
         let history = wealth(&plan, day(TODAY)).history;
-        assert_eq!((history.len(), history[0].month.to_string()), (24, "2024-07".to_string()));
+        assert_eq!((history.len(), history[0].month.to_string()), (28 * 12 + 6, "1998-01".to_string()));
+    }
+
+    #[test]
+    fn an_account_that_started_empty_leaves_no_gap() {
+        let plan = plan(vec![
+            account("Old", AccountKind::Checking, &[("2024-01-31", 50.0)]),
+            account("New", AccountKind::Savings, &[("2026-05-02", 0.0), ("2026-05-03", 20.0)]),
+            account("Small change", AccountKind::Cash, &[("2026-05-31", 0.7)]),
+        ]);
+        let view = wealth(&plan, day(TODAY));
+        assert!(view.history.iter().all(|point| !point.incomplete));
+        assert_eq!(view.unknown_before.len(), 1);
+    }
+
+    #[test]
+    fn an_account_left_empty_long_ago_is_closed_and_not_outdated() {
+        let plan = plan(vec![
+            account("Closed", AccountKind::Checking, &[("2024-01-31", 50.0), ("2024-12-17", 0.0)]),
+            account("Just empty", AccountKind::Checking, &[("2026-06-01", 0.0)]),
+            account("Forgotten", AccountKind::Checking, &[("2024-12-17", 1.0)]),
+        ]);
+        let view = wealth(&plan, day(TODAY));
+        let closed: Vec<_> = view.accounts.iter().filter(|account| account.closed).map(|account| &account.name).collect();
+        assert_eq!(closed, ["Closed"]);
+        let outdated: Vec<_> = view.outdated.iter().map(|balance| &balance.name).collect();
+        assert_eq!(outdated, ["Forgotten"]);
+    }
+
+    #[test]
+    fn the_history_goes_back_to_the_first_booking() {
+        let mut connection = test_connection();
+        let mut run = |tool: &str, input| tools::run(&mut connection, tool, input).unwrap();
+        run("set_account", json!({ "name": "Main", "kind": "checking" }));
+        run("set_balance", json!({ "account": "Main", "amount": 70, "date": "2026-06-10" }));
+        let booking = |date, amount| json!({ "date": date, "amount": amount, "counterparty": "Someone" });
+        let bookings =
+            [booking("2026-02-10", 100.0), booking("2026-04-20", -40.0), booking("2026-06-10", 10.0)];
+        run("import_transactions", json!({ "account": "Main", "transactions": bookings }));
+
+        let plan = store::load(&mut connection, day(TODAY)).unwrap();
+        let history = wealth(&plan, day(TODAY)).history;
+        let found: Vec<_> = history.iter().map(|point| (point.month.to_string(), point.without_assets)).collect();
+        let expected = [("2026-02", 100.0), ("2026-03", 100.0), ("2026-04", 60.0), ("2026-05", 60.0), ("2026-06", 70.0)];
+        assert_eq!(found, expected.map(|(month, amount)| (month.to_string(), euros(amount))));
+        assert!(history.iter().all(|point| !point.incomplete));
     }
 
     fn loan(balance: f64, rate: f64, payment: f64, from: Option<&str>) -> LoanView {

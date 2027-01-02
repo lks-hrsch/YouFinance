@@ -206,6 +206,9 @@ pub struct Balance {
     pub source: String,
 }
 
+/// Days after which a balance says little about today
+pub const OUTDATED_AFTER_DAYS: i64 = 35;
+
 /// An account with what planning needs to know about it. Connected accounts keep their name from the bank connection.
 #[skip_serializing_none]
 #[typeshare]
@@ -244,6 +247,12 @@ impl Account {
     /// Latest balance known on a day.
     pub fn balance_on(&self, day: Day) -> Option<&Balance> {
         self.balances.iter().rev().find(|balance| balance.date <= day)
+    }
+
+    /// It is empty, and not only since yesterday.
+    pub fn is_closed_on(&self, day: Day) -> bool {
+        let outdated = day.add_days(-OUTDATED_AFTER_DAYS);
+        self.balance_on(day).is_some_and(|balance| balance.amount == Money::ZERO && balance.date < outdated)
     }
 }
 

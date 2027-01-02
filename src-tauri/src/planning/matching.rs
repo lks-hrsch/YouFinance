@@ -453,7 +453,8 @@ impl<'a> Seeker<'a> {
 }
 
 pub fn find(plan: &Plan) -> Found {
-    let streams = streams(&plan.bookings, plan.today);
+    let mut streams = streams(&plan.bookings, plan.today);
+    end_moved_streams(plan, &mut streams);
     let mut search = SearchState {
         plan,
         last: streams.iter().map(|stream| stream.bookings[stream.bookings.len() - 1].1).collect(),
@@ -481,6 +482,29 @@ pub fn find(plan: &Plan) -> Found {
     search.by_successor();
     search.by_history();
     search.found()
+}
+
+/// Nothing more comes on a closed account, or where a payment goes on from another account. The bookings of the old account
+/// alone do not show it, because there are no later ones.
+fn end_moved_streams(plan: &Plan, streams: &mut [Stream]) {
+    let payees: Vec<_> = streams.iter().map(|stream| payee_words(&stream.payee)).collect();
+    let goes_on = |index: usize| {
+        let before = &streams[index];
+        streams.iter().enumerate().any(|(other, stream)| {
+            stream.account_id != before.account_id
+                && stream.first > before.last
+                && (stream.incoming, stream.interval_months) == (before.incoming, before.interval_months)
+                && stream.currency == before.currency
+                && !payees[index].is_empty()
+                && payees[other] == payees[index]
+                && apart(stream.usual_amount, before.usual_amount) <= NEAR
+        })
+    };
+    let is_closed = |stream: &Stream| plan.account(stream.account_id).is_some_and(|one| one.is_closed_on(plan.today));
+    let ended: Vec<usize> = (0..streams.len()).filter(|index| is_closed(&streams[*index]) || goes_on(*index)).collect();
+    for index in ended {
+        (streams[index].status, streams[index].next) = (StreamStatus::Ended, None);
+    }
 }
 
 struct SearchState<'a> {
@@ -1270,6 +1294,32 @@ mod tests {
 
     fn of(plan: &Plan, id: i32) -> Option<Booked> {
         booked(plan, plan.item(id).unwrap())
+    }
+
+    // --- where a payment ends ---
+
+    #[test]
+    fn a_payment_that_goes_on_from_another_account_has_ended_on_the_old_one() {
+        let months = ["2026-05-11", "2026-06-10", "2026-07-10", "2026-08-10", "2026-09-10", "2026-10-12", "2026-11-10"];
+        let mut plan = plan([cost("Dog tax", 30.0, 1)], &monthly(&months, -30.0, "Musterstadt", "Ref 1"));
+        plan.bookings[..3].iter_mut().for_each(|booking| booking.account_id = 2);
+        let found = of(&plan, 1).expect("the payments on the new account belong to the item");
+        assert_eq!((found.account.as_str(), found.last), ("Main", day("2026-11-10")));
+        let ended: Vec<_> = plan.found().streams.iter().map(|one| (one.account_id, one.has_ended(), one.next)).collect();
+        assert!(ended.contains(&(2, true, None)), "{ended:?}");
+    }
+
+    #[rstest]
+    #[case::closed("2026-09-30", 0.0, true)]
+    #[case::just_empty("2026-12-10", 0.0, false)]
+    #[case::not_empty("2026-09-30", 5.0, false)]
+    fn nothing_more_comes_on_a_closed_account(#[case] date: &str, #[case] balance: f64, #[case] ended: bool) {
+        let months = ["2026-06-10", "2026-07-10", "2026-08-10", "2026-09-10"];
+        let mut plan = plan([], &monthly(&months, -5.0, "Musterbank", "Account fee"));
+        plan.accounts[0].data.balances = vec![Balance { date: day(date), amount: euros(balance), source: String::new() }];
+        let stream = &plan.found().streams[0];
+        assert_eq!((stream.has_ended(), stream.next.is_none()), (ended, ended));
+        assert_eq!(not_in_plan(&plan).count(), usize::from(!ended));
     }
 
     // --- evidence ---

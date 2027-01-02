@@ -23,7 +23,12 @@ export default function WealthPage() {
             <div className="grid gap-4 lg:grid-cols-[22rem_minmax(0,1fr)]">
               <NetWorth wealth={data} />
               <Panel title="Month by month">
-                <HistoryChart height={250} history={data.history} />
+                <HistoryChart
+                  height={250}
+                  history={data.history}
+                  unknownBefore={data.unknown_before}
+                  withoutThings={data.assets !== 0}
+                />
               </Panel>
             </div>
             <div className="grid items-start gap-4 lg:grid-cols-2">

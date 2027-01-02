@@ -20,7 +20,10 @@ use serde_json::{
 };
 
 use super::{
-    bookings,
+    bookings::{
+        self,
+        Booking,
+    },
     inputs::*,
     model::*,
     names::checked_iban,
@@ -55,6 +58,7 @@ pub fn load(connection: &mut SqliteConnection, today: Day) -> Result<Plan> {
 
     // also those of hidden accounts can show that a booking is a transfer
     let mut bookings = bookings::load(connection, &accounts)?;
+    balances_from_bookings(&mut accounts, &bookings);
     accounts.retain(|account| !account.hidden);
     let visible: HashSet<i32> = accounts.iter().map(|account| account.id).collect();
     bookings.retain(|booking| visible.contains(&booking.account_id));
@@ -225,6 +229,53 @@ fn closing_balance(bookings: &[(i64, i64)], before: Option<Money>) -> i64 {
         ([], Some(before)) => before.0,
         _ => bookings.last().map(|(_, balance)| *balance).unwrap_or_default(),
     }
+}
+
+/// Bookings say what was on an account before its first balance and between two of them. Only up to the latest balance,
+/// which stays the last word. A depot is left out because its value also changes without a booking, and so are accounts
+/// with other currencies.
+fn balances_from_bookings(accounts: &mut [Row<Account>], bookings: &[Booking]) {
+    let mut days = HashMap::<i32, BTreeMap<Day, Money>>::new();
+    for booking in bookings {
+        *days.entry(booking.account_id).or_default().entry(booking.day).or_default() += booking.amount;
+    }
+    for booking in bookings.iter().filter(|booking| !booking.in_euros()) {
+        days.remove(&booking.account_id);
+    }
+    for account in accounts.iter_mut().filter(|account| !matches!(account.kind, AccountKind::Depot | AccountKind::Crypto)) {
+        if let Some(days) = days.get(&account.id) {
+            account.data.balances = with_days_between(std::mem::take(&mut account.data.balances), days);
+        }
+    }
+}
+
+/// `days` has what was booked on each day. Also adds the day before the first booking: with zero, the account was new.
+fn with_days_between(known: Vec<Balance>, days: &BTreeMap<Day, Money>) -> Vec<Balance> {
+    let (Some(first), Some(last)) = (known.first(), known.last()) else { return known };
+    let mut amounts = BTreeMap::new();
+
+    let mut amount = first.amount;
+    for (day, booked) in days.range(..=first.date).rev() {
+        amounts.insert(*day, amount);
+        amount = amount - *booked;
+        amounts.insert(day.add_days(-1), amount);
+    }
+    let mut after = known.iter().peekable();
+    for (day, booked) in days.range(first.date..last.date) {
+        while let Some(balance) = after.next_if(|balance| balance.date <= *day) {
+            amount = balance.amount;
+        }
+        // a balance already has the bookings of its day
+        if known.binary_search_by_key(day, |balance| balance.date).is_err() {
+            amount += *booked;
+            amounts.insert(*day, amount);
+        }
+    }
+
+    let counted = amounts.into_iter().map(|(date, amount)| Balance { date, amount, source: "transactions".to_string() });
+    let mut balances: BTreeMap<Day, Balance> = counted.map(|balance| (balance.date, balance)).collect();
+    balances.extend(known.into_iter().map(|balance| (balance.date, balance)));
+    balances.into_values().collect()
 }
 
 /// A depot without a recorded balance is worth what is in it.
@@ -1411,6 +1462,69 @@ mod tests {
         assert_eq!(closing_balance(&[(10, 100), (-10, 90)], Some(Money(100))), 100);
         // gaps in the statement: the last one that is listed
         assert_eq!(closing_balance(&[(1, 50), (1, 70)], None), 70);
+    }
+
+    #[test]
+    fn bookings_fill_the_days_around_the_known_balances() {
+        let day = |text: &str| text.parse::<Day>().unwrap();
+        let known = |balances: &[(&str, i64)]| -> Vec<Balance> {
+            let balance = |(date, amount): &(&str, i64)| Balance {
+                date: day(date),
+                amount: Money(*amount),
+                source: "manual".to_string(),
+            };
+            balances.iter().map(balance).collect()
+        };
+        let days: BTreeMap<Day, Money> =
+            [("2026-01-05", 100), ("2026-01-20", -30), ("2026-02-10", 5), ("2026-02-20", 7), ("2026-03-05", 1)]
+                .map(|(date, amount)| (day(date), Money(amount)))
+                .into();
+        let filled = |balances: &[(&str, i64)]| -> Vec<(String, i64, bool)> {
+            let found = with_days_between(known(balances), &days).into_iter();
+            found.map(|found| (found.date.to_string(), found.amount.0, found.source == "manual")).collect()
+        };
+        let expected = |balances: &[(&str, i64, bool)]| -> Vec<(String, i64, bool)> {
+            balances.iter().map(|(date, amount, manual)| (date.to_string(), *amount, *manual)).collect()
+        };
+
+        // what is entered wins, also where it does not fit: 76 instead of 75. Nothing is added after the last one
+        assert_eq!(
+            filled(&[("2026-01-20", 70), ("2026-02-10", 76), ("2026-02-28", 80)]),
+            expected(&[
+                ("2026-01-04", 0, false),
+                ("2026-01-05", 100, false),
+                ("2026-01-19", 100, false),
+                ("2026-01-20", 70, true),
+                ("2026-02-10", 76, true),
+                ("2026-02-20", 83, false),
+                ("2026-02-28", 80, true),
+            ])
+        );
+        // the first balance is older than all bookings
+        assert_eq!(
+            filled(&[("2026-01-01", 9), ("2026-01-20", 79)]),
+            expected(&[("2026-01-01", 9, true), ("2026-01-05", 109, false), ("2026-01-20", 79, true)])
+        );
+        // without a balance, nothing is known
+        assert!(filled(&[]).is_empty());
+    }
+
+    #[test]
+    fn only_money_in_euros_is_counted_back() {
+        let mut connection = test_connection();
+        for (name, kind, currency) in [("Main", "checking", "EUR"), ("Depot", "depot", "EUR"), ("Abroad", "savings", "USD")] {
+            run(&mut connection, "set_account", json!({ "name": name, "kind": kind })).unwrap();
+            run(&mut connection, "set_balance", json!({ "account": name, "amount": 10, "date": "2026-12-01" })).unwrap();
+            let booking = json!({ "date": "2026-11-01", "amount": 10, "currency": currency, "counterparty": "Someone" });
+            run(&mut connection, "import_transactions", json!({ "account": name, "transactions": [booking] })).unwrap();
+        }
+        let plan = load(&mut connection, "2026-12-31".parse().unwrap()).unwrap();
+        let found: Vec<_> = plan.accounts.iter().map(|account| account.balances.len()).collect();
+        assert_eq!(found, [3, 1, 1]);
+
+        // the export has only what was entered
+        let exported = run(&mut connection, "export_plan", json!({})).unwrap();
+        assert!(exported["accounts"].as_array().unwrap().iter().all(|account| account["balances"].as_array().unwrap().len() == 1));
     }
 
     #[test]

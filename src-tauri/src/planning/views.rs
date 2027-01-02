@@ -555,6 +555,8 @@ pub struct AccountView {
     pub emergency_fund: bool,
     pub shared: bool,
     pub hidden: bool,
+    /// Empty for more than 35 days
+    pub closed: bool,
     pub interest_rate: Option<f64>,
     pub monthly_payment: Option<Money>,
     pub payment_from: Option<Day>,
@@ -624,12 +626,22 @@ pub struct OutdatedBalance {
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct WealthPoint {
     pub month: Month,
-    pub net_worth: Money,
+    /// Net worth without cars, tech and furniture: what they were worth in the past is not known
+    pub without_assets: Money,
     pub portfolio: Money,
     /// Positive
     pub debts: Money,
-    /// Some accounts had no balance yet
+    /// The balance of some accounts is not known for this month, see unknown_before
     pub incomplete: bool,
+}
+
+/// The first day on which the balance of an account is known.
+#[typeshare]
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct AccountStart {
+    pub account_id: i32,
+    pub name: String,
+    pub from: Day,
 }
 
 #[typeshare]
@@ -656,9 +668,10 @@ pub struct WealthView {
     pub without_balance: Vec<String>,
     /// Balances older than 35 days
     pub outdated: Vec<OutdatedBalance>,
-    /// Up to 24 month ends, oldest first, assets at the value that was entered; months before the first balance are left
-    /// out
+    /// Every month end since the first balance or booking, oldest first
     pub history: Vec<WealthPoint>,
+    /// Accounts that are missing in the history before a day, the latest first
+    pub unknown_before: Vec<AccountStart>,
 }
 
 #[typeshare]
@@ -966,6 +979,7 @@ pub struct OverviewView {
     pub assets: Money,
     /// Accounts that are none of the above. Net worth = liquid + portfolio + assets + other - debts
     pub other: Money,
+    /// The last 24 month ends. The wealth tool knows all
     pub history: Vec<WealthPoint>,
     pub emergency_fund: EmergencyFundView,
     pub reserve: ReserveView,

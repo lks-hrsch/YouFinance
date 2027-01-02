@@ -30,9 +30,12 @@ export default function Accounts({ wealth }: { wealth: WealthView }) {
   const all = useTool("accounts", {});
   const [open, setOpen] = useState<Open>();
   const hidden = all.data?.accounts.filter((account) => account.hidden) ?? [];
+  const closed = wealth.accounts.filter((account) => account.closed);
   const groups = Object.values(AccountKind)
     .map((kind) => ({
-      accounts: wealth.accounts.filter((account) => account.kind === kind),
+      accounts: wealth.accounts.filter(
+        (account) => account.kind === kind && !account.closed
+      ),
       kind,
     }))
     .filter(({ accounts }) => accounts.length > 0);
@@ -53,7 +56,7 @@ export default function Accounts({ wealth }: { wealth: WealthView }) {
       flush
       title="Accounts"
     >
-      {groups.length === 0 && (
+      {wealth.accounts.length === 0 && (
         <div className="px-4 pb-3">
           <Empty>No accounts yet.</Empty>
         </div>
@@ -83,19 +86,18 @@ export default function Accounts({ wealth }: { wealth: WealthView }) {
           </tbody>
         ))}
       </table>
-      {hidden.length > 0 && (
-        <p className="border-t px-4 py-2 text-muted-foreground text-xs">
-          Hidden:{" "}
-          {hidden.map((account, index) => (
-            <span key={account.id}>
-              {index > 0 && ", "}
-              <LinkButton onClick={() => setOpen({ account, what: "account" })}>
-                {account.name}
-              </LinkButton>
-            </span>
-          ))}
-        </p>
-      )}
+      <Aside
+        accounts={closed}
+        label="Empty since"
+        onOpen={setOpen}
+        text={(account) => `${account.name} (${date(account.balance_date)})`}
+      />
+      <Aside
+        accounts={hidden}
+        label="Hidden"
+        onOpen={setOpen}
+        text={(account) => account.name}
+      />
       {open?.what === "account" && (
         <AccountDialog
           account={open.account}
@@ -109,6 +111,36 @@ export default function Accounts({ wealth }: { wealth: WealthView }) {
         />
       )}
     </Panel>
+  );
+}
+
+/** Accounts that are only named, in one line. */
+function Aside({
+  accounts,
+  label,
+  onOpen,
+  text,
+}: {
+  accounts: AccountView[];
+  label: string;
+  onOpen: (open: Open) => void;
+  text: (account: AccountView) => string;
+}) {
+  if (accounts.length === 0) {
+    return null;
+  }
+  return (
+    <p className="border-t px-4 py-2 text-muted-foreground text-xs">
+      {label}:{" "}
+      {accounts.map((account, index) => (
+        <span key={account.id}>
+          {index > 0 && ", "}
+          <LinkButton onClick={() => onOpen({ account, what: "account" })}>
+            {text(account)}
+          </LinkButton>
+        </span>
+      ))}
+    </p>
   );
 }
 

@@ -60,7 +60,8 @@ calendar decides what a working day is.
 
 A payment that is more than 5 days overdue is `late`, after the next one is missing too it is `ended`; bills every 6 or 12
 months get 14 and 60 days. This is judged by the last day for which the account has transactions, so an old statement does not
-make everything late.
+make everything late. Two things end a payment regardless of that: its account has been empty for five weeks, or the same
+payment (payee, rhythm and about the same amount) goes on from another account.
 
 **What was booked only once is not recurring yet**, and an account with three months of transactions shows nothing yearly. The
 answer names the days that are known for each account.

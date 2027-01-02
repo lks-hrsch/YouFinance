@@ -36,7 +36,7 @@ pub fn chart(plan: &Plan, input: ChartInput) -> Result<Chart> {
     let drawing = match input.kind {
         ChartKind::Expenses => expenses(&budget::budget(plan, month)),
         ChartKind::Budget => income_used(&budget::budget(plan, month)),
-        ChartKind::NetWorth => net_worth(&wealth::wealth(plan, plan.today).history),
+        ChartKind::NetWorth => net_worth(&wealth::wealth(plan, plan.today)),
         ChartKind::Forecast => {
             let input = ForecastInput { monthly_saving: input.monthly_saving, ..ForecastInput::default() };
             forecast(&goals::forecast(plan, input)?)
@@ -229,20 +229,28 @@ fn spending(plan: &Plan, month: Month) -> Result<Drawing> {
 
 // --- wealth ------------------------------------------------------------------------------------------------------------
 
-fn net_worth(history: &[WealthPoint]) -> Result<Drawing> {
+fn net_worth(view: &WealthView) -> Result<Drawing> {
+    let history = &view.history;
     let (Some(first), Some(last)) = (history.first(), history.last()) else {
         return Err("no balances recorded yet".to_string());
     };
-    let change = last.net_worth - first.net_worth;
+    // months in which accounts are missing say nothing about how much was gained
+    let compared = history.iter().find(|point| !point.incomplete).unwrap_or(last);
+    let change = last.without_assets - compared.without_assets;
     let direction = if change < Money::ZERO { "less" } else { "more" };
-    let compared = if first.month == last.month {
+    let compared = if compared.month == last.month {
         String::new()
     } else {
-        format!(", {} {direction} than in {}", money(Money(change.0.abs())), month_name(first.month))
+        format!(", {} {direction} than in {}", money(Money(change.0.abs())), month_name(compared.month))
     };
+    let things = if view.assets == Money::ZERO { "" } else { " without the things you own" };
     let mut drawing = Drawing::new(
         "Net worth over time",
-        format!("Net worth is {}{compared}. The portfolio is worth {}.", money(last.net_worth), money(last.portfolio)),
+        format!(
+            "Net worth{things} is {}{compared}. The portfolio is worth {}.",
+            money(last.without_assets),
+            money(last.portfolio)
+        ),
     );
     let curve = |name: &str, color, amount: fn(&WealthPoint) -> Money| Curve {
         name: name.to_string(),
@@ -250,15 +258,24 @@ fn net_worth(history: &[WealthPoint]) -> Result<Drawing> {
         points: history.iter().map(|point| (point.month, amount(point))).collect(),
     };
     let lines =
-        [curve("Net worth", BLUE, |point| point.net_worth), curve("Portfolio", ORANGE, |point| point.portfolio)];
-    let between = [1, 2, 3, 4, 6].into_iter().find(|step| (history.len() - 1) / step < 5).unwrap_or(12);
-    let labels: Vec<_> =
-        history.iter().rev().step_by(between).map(|point| (point.month, short_month(point.month))).collect();
-    curves(&mut drawing.canvas, &lines, &labels, &[]);
+        [curve("Net worth", BLUE, |point| point.without_assets), curve("Portfolio", ORANGE, |point| point.portfolio)];
+    curves(&mut drawing.canvas, &lines, &time_labels(first.month, last.month), &[]);
     if let Some(point) = history.iter().rfind(|point| point.incomplete) {
-        drawing.note(&format!("Up to {}, some accounts had no balance yet.", month_name(point.month)));
+        drawing.note(&format!("Up to {}, the balances of some accounts are not known.", month_name(point.month)));
     }
     Ok(drawing)
+}
+
+/// At most six names, counted back from the last month; over many years the Januaries.
+fn time_labels(first: Month, last: Month) -> Vec<(Month, String)> {
+    let months = months_between(first, last);
+    if let Some(step) = [1, 2, 3, 4, 6].into_iter().find(|step| months / step < 5) {
+        let back = (0..=months).step_by(step as usize).map(|back| last.add(-back));
+        return back.map(|month| (month, short_month(month))).collect();
+    }
+    let years: Vec<_> = (0..=months).map(|ahead| first.add(ahead)).filter(|month| month.number() == 1).collect();
+    let every = years.len().div_ceil(6);
+    years.into_iter().rev().step_by(every).map(|month| (month, month.to_string()[..4].to_string())).collect()
 }
 
 fn emergency_fund(view: &EmergencyFundView) -> Result<Drawing> {

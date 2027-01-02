@@ -65,6 +65,13 @@ export interface AccountBookings {
 	last: Day;
 }
 
+/** The first day on which the balance of an account is known. */
+export interface AccountStart {
+	account_id: number;
+	name: string;
+	from: Day;
+}
+
 export interface AccountView {
 	id: number;
 	name: string;
@@ -76,6 +83,8 @@ export interface AccountView {
 	emergency_fund: boolean;
 	shared: boolean;
 	hidden: boolean;
+	/** Empty for more than 35 days */
+	closed: boolean;
 	interest_rate?: number;
 	monthly_payment?: Money;
 	payment_from?: Day;
@@ -912,11 +921,12 @@ export interface OutdatedBalance {
 
 export interface WealthPoint {
 	month: Month;
-	net_worth: Money;
+	/** Net worth without cars, tech and furniture: what they were worth in the past is not known */
+	without_assets: Money;
 	portfolio: Money;
 	/** Positive */
 	debts: Money;
-	/** Some accounts had no balance yet */
+	/** The balance of some accounts is not known for this month, see unknown_before */
 	incomplete: boolean;
 }
 
@@ -1024,6 +1034,7 @@ export interface OverviewView {
 	assets: Money;
 	/** Accounts that are none of the above. Net worth = liquid + portfolio + assets + other - debts */
 	other: Money;
+	/** The last 24 month ends. The wealth tool knows all */
 	history: WealthPoint[];
 	emergency_fund: EmergencyFundView;
 	reserve: ReserveView;
@@ -1501,11 +1512,10 @@ export interface WealthView {
 	without_balance: string[];
 	/** Balances older than 35 days */
 	outdated: OutdatedBalance[];
-	/**
-	 * Up to 24 month ends, oldest first, assets at the value that was entered; months before the first balance are left
-	 * out
-	 */
+	/** Every month end since the first balance or booking, oldest first */
 	history: WealthPoint[];
+	/** Accounts that are missing in the history before a day, the latest first */
+	unknown_before: AccountStart[];
 }
 
 export interface YearInput {

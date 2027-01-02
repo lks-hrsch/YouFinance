@@ -107,16 +107,17 @@ fn yearly_costs_name_the_most_expensive_month() {
     assert!(problem(yearly_costs(&costs_view(&[], &["Car tax"]))).contains("due date"));
 }
 
-fn history(months: i32, net_worth: fn(f64) -> f64, portfolio: fn(f64) -> f64) -> Vec<WealthPoint> {
-    (0..months)
+fn history(months: i32, net_worth: fn(f64) -> f64, portfolio: fn(f64) -> f64) -> WealthView {
+    let history = (0..months)
         .map(|index| WealthPoint {
             month: month("2025-02").add(index),
-            net_worth: euros(net_worth(f64::from(index))),
+            without_assets: euros(net_worth(f64::from(index))),
             portfolio: euros(portfolio(f64::from(index))),
             debts: Money::ZERO,
-            incomplete: index < 2,
+            incomplete: index < 2 && months > 3,
         })
-        .collect()
+        .collect();
+    WealthView { history, ..wealth::wealth(&Plan::default(), month("2027-01").first()) }
 }
 
 #[test]
@@ -124,10 +125,24 @@ fn net_worth_is_compared_with_the_first_month() {
     let grown = history(24, |x| 20_000.0 + 500.0 * x, |x| 12_000.0 + 510.5 * x);
     assert_eq!(
         summary(net_worth(&grown)),
-        "Net worth is 31,500.00 €, 11,500.00 € more than in February 2025. The portfolio is worth 23,741.50 €."
+        "Net worth is 31,500.00 €, 10,500.00 € more than in April 2025. The portfolio is worth 23,741.50 €."
     );
     let shrunk = history(13, |x| -9_000.0 - 100.0 * x, |x| 400.0 + x * x);
-    assert!(summary(net_worth(&shrunk)).contains("1,200.00 € less than in February 2025"));
+    assert!(summary(net_worth(&shrunk)).contains("1,000.00 € less than in April 2025"));
+    let things = WealthView { assets: euros(5.0), ..shrunk };
+    assert!(summary(net_worth(&things)).starts_with("Net worth without the things you own is -10,200.00 €"));
+}
+
+#[test]
+fn a_long_history_is_labelled_with_years() {
+    let labels = |first, last| -> Vec<String> {
+        time_labels(month(first), month(last)).into_iter().map(|(_, label)| label).collect()
+    };
+    assert_eq!(labels("2026-10", "2027-01"), ["Jan 2027", "Dec 2026", "Nov 2026", "Oct 2026"]);
+    assert_eq!(labels("2020-04", "2027-01"), ["2027", "2025", "2023", "2021"]);
+    assert_eq!(labels("2024-02", "2027-01"), ["2027", "2026", "2025"]);
+    assert_eq!(labels("2027-01", "2027-01").len(), 1);
+    assert!(labels("1950-01", "2027-01").len() <= 6);
 }
 
 #[test]
@@ -135,7 +150,7 @@ fn net_worth_needs_only_one_month() {
     let one = history(1, |_| 1_000_000.0, |_| 1_000_000.0);
     assert_eq!(summary(net_worth(&one)), "Net worth is 1,000,000.00 €. The portfolio is worth 1,000,000.00 €.");
     summary(net_worth(&history(3, |_| 0.0, |_| 0.0)));
-    assert_eq!(problem(net_worth(&[])), "no balances recorded yet");
+    assert_eq!(problem(net_worth(&history(0, |_| 0.0, |_| 0.0))), "no balances recorded yet");
 }
 
 #[test]
@@ -301,7 +316,7 @@ fn the_demo_plan_has_a_message_for_every_chart() {
         ),
         (
             json(r#"{"kind":"net_worth"}"#),
-            "Net worth is 36,569.62 €, 15,592.92 € more than in December 2025. The portfolio is worth 24,705.05 €.",
+            "Net worth without the things you own is 31,119.62 €, 15,592.92 € more than in December 2025. The portfolio is worth 24,705.05 €.",
         ),
         (json(r#"{"kind":"forecast"}"#), "With 700 € a month the portfolio reaches 50,000 € in July 2029."),
         (

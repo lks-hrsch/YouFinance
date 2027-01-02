@@ -66,7 +66,12 @@ function Overview({ overview }: { overview: OverviewView }) {
               actions={<More href="/wealth">Wealth</More>}
               title="Net worth"
             >
-              <HistoryChart height={230} history={overview.history} simple />
+              <HistoryChart
+                height={230}
+                history={overview.history}
+                simple
+                withoutThings={overview.assets !== 0}
+              />
             </Panel>
             <Panel actions={<More href="/goals">Goals</More>} title="Next goal">
               {overview.next_goal ? (
