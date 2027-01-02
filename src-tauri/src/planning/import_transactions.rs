@@ -592,8 +592,8 @@ mod tests {
         assert_eq!((salary.value_date.as_deref(), salary.balance_after_minor), (Some("2026-03-28"), Some(290766)));
         assert_eq!(salary.mandate_reference.as_deref(), Some("M-1"));
         // the balance after the last transaction is the one of the account
-        let accounts = run(&mut connection, "accounts", json!({})).unwrap();
-        assert!(accounts.to_string().contains("2907.66"), "{accounts}");
+        let view = run(&mut connection, "accounts", json!({})).unwrap();
+        assert_eq!(view["accounts"][0]["balance"], json!(2907.66));
     }
 
     /// Two coffees are two payments, and importing them again does not make it four.
@@ -909,7 +909,7 @@ mod tests {
     /// date with the year of the other one. A currency that was only in `:60M:` was stored as EUR.
     #[rstest]
     #[case::day("2611301202D20,00", "60F:C261201EUR", ("2026-11-30", "2026-12-02", "EUR"), "2026-12-02")]
-    #[case::new_year("2612310102D20,00", "60F:C261201EUR", ("2026-12-31", "2026-01-02", "EUR"), "2027-01-02")]
+    #[case::new_year("2512310102D20,00", "60F:C251201EUR", ("2025-12-31", "2025-01-02", "EUR"), "2026-01-02")]
     #[case::currency("2612021202D20,00", "60M:C261201USD", ("2026-12-02", "2026-12-02", "EUR"), "2026-12-02")]
     #[case::both("2611301202D20,00", "60M:C261201USD", ("2026-11-30", "2026-12-02", "EUR"), "2026-12-02")]
     // a migration has put the days right, but it cannot know the currency

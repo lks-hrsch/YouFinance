@@ -174,7 +174,8 @@ fn an_agent_can_import_a_plan_and_ask_everything() {
     assert_eq!(budget["structuredContent"]["totals"]["income"], 3280.0);
 
     for kind in CHARTS {
-        let result = client.call("chart", json!({ "kind": kind }));
+        // the month fits the demo transactions, whatever day it is today
+        let result = client.call("chart", json!({ "kind": kind, "month": "2027-01" }));
         assert_eq!(result["content"][0]["mimeType"], "image/png", "{kind}: {result}");
         // the first bytes of every PNG
         assert!(
