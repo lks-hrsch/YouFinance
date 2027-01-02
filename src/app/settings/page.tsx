@@ -9,6 +9,7 @@ import BankAccountDataProviderList from "@/components/BankAccountDataProvider/li
 import BankAccountDataProviderSelect from "@/components/BankAccountDataProvider/select";
 import BankAccountsList from "@/components/BankAccounts/list";
 import BankAccountsSelect from "@/components/BankAccounts/select";
+import PlanSettings from "@/components/plan/plan-settings";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -124,11 +125,16 @@ export default function SettingsPage() {
         <h1 className="font-bold text-3xl tracking-tight">Settings</h1>
       </div>
 
-      <Tabs defaultValue="providers">
-        <TabsList className="grid w-full grid-cols-2">
+      <Tabs defaultValue="plan">
+        <TabsList className="grid w-full grid-cols-3">
+          <TabsTrigger value="plan">Plan & Assumptions</TabsTrigger>
           <TabsTrigger value="providers">Providers</TabsTrigger>
           <TabsTrigger value="bank-accounts">Bank Accounts</TabsTrigger>
         </TabsList>
+
+        <TabsContent value="plan">
+          <PlanSettings />
+        </TabsContent>
 
         <TabsContent className="space-y-4" value="providers">
           <BankAccountDataProviderList />

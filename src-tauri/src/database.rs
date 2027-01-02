@@ -7,6 +7,7 @@ use std::{
 };
 
 use diesel::{
+    connection::SimpleConnection,
     prelude::*,
     sqlite::SqliteConnection,
 };
@@ -45,10 +46,24 @@ impl DatabaseState {
 
     pub fn run_migrations(&self) {
         info!("Running database migrations...");
-        self.connection().run_pending_migrations(MIGRATIONS).unwrap();
+        // the app and agents may start at the same moment, only one of them migrates
+        self.connection()
+            .immediate_transaction(|connection| connection.run_pending_migrations(MIGRATIONS).map(|_| ()))
+            .unwrap();
     }
 
     pub fn connection(&self) -> SqliteConnection {
-        SqliteConnection::establish(self.path.to_str().unwrap()).unwrap()
+        let mut connection = SqliteConnection::establish(self.path.to_str().unwrap()).unwrap();
+        // Commands open their own connections, so wait for a parallel write instead of failing.
+        connection.batch_execute("PRAGMA busy_timeout = 5000").unwrap();
+        connection
     }
+}
+
+/// In-memory database with all migrations applied, for unit tests.
+#[cfg(test)]
+pub fn test_connection() -> SqliteConnection {
+    let mut connection = SqliteConnection::establish(":memory:").unwrap();
+    connection.run_pending_migrations(MIGRATIONS).unwrap();
+    connection
 }

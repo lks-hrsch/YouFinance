@@ -1,0 +1,17 @@
+Bezeichnung Auftragskonto;IBAN Auftragskonto;BIC Auftragskonto;Bankname Auftragskonto;Buchungstag;Valutadatum;Name Zahlungsbeteiligter;IBAN Zahlungsbeteiligter;BIC (SWIFT-Code) Zahlungsbeteiligter;Buchungstext;Verwendungszweck;Betrag;Waehrung;Saldo nach Buchung;Bemerkung;Gekennzeichneter Umsatz;Glaeubiger ID;Mandatsreferenz
+Savings account;DE25000000000000000004;XXXXXXXXXXX;Demo Direct Bank;31.12.2026;31.12.2026;Demo Direct Bank;;;Interest;Interest 2026;64,14;EUR;;;;;
+Savings account;DE25000000000000000004;XXXXXXXXXXX;Demo Direct Bank;01.12.2026;01.12.2026;Alex Example;DE09000000000000000001;;Transfer;Emergency fund;150,00;EUR;;;;;
+Savings account;DE25000000000000000004;XXXXXXXXXXX;Demo Direct Bank;02.11.2026;02.11.2026;Alex Example;DE09000000000000000001;;Transfer;Emergency fund;150,00;EUR;;;;;
+Savings account;DE25000000000000000004;XXXXXXXXXXX;Demo Direct Bank;01.10.2026;01.10.2026;Alex Example;DE09000000000000000001;;Transfer;Emergency fund;150,00;EUR;;;;;
+Savings account;DE25000000000000000004;XXXXXXXXXXX;Demo Direct Bank;01.09.2026;01.09.2026;Alex Example;DE09000000000000000001;;Transfer;Emergency fund;150,00;EUR;;;;;
+Savings account;DE25000000000000000004;XXXXXXXXXXX;Demo Direct Bank;03.08.2026;03.08.2026;Alex Example;DE09000000000000000001;;Transfer;Emergency fund;150,00;EUR;;;;;
+Savings account;DE25000000000000000004;XXXXXXXXXXX;Demo Direct Bank;01.07.2026;01.07.2026;Alex Example;DE09000000000000000001;;Transfer;Emergency fund;150,00;EUR;;;;;
+Savings account;DE25000000000000000004;XXXXXXXXXXX;Demo Direct Bank;01.06.2026;01.06.2026;Alex Example;DE09000000000000000001;;Transfer;Emergency fund;150,00;EUR;;;;;
+Savings account;DE25000000000000000004;XXXXXXXXXXX;Demo Direct Bank;04.05.2026;04.05.2026;Alex Example;DE09000000000000000001;;Transfer;Emergency fund;150,00;EUR;;;;;
+Savings account;DE25000000000000000004;XXXXXXXXXXX;Demo Direct Bank;01.04.2026;01.04.2026;Alex Example;DE09000000000000000001;;Transfer;Emergency fund;150,00;EUR;;;;;
+Savings account;DE25000000000000000004;XXXXXXXXXXX;Demo Direct Bank;02.03.2026;02.03.2026;Alex Example;DE09000000000000000001;;Transfer;Emergency fund;150,00;EUR;;;;;
+Savings account;DE25000000000000000004;XXXXXXXXXXX;Demo Direct Bank;02.02.2026;02.02.2026;Alex Example;DE09000000000000000001;;Transfer;Emergency fund;150,00;EUR;;;;;
+Savings account;DE25000000000000000004;XXXXXXXXXXX;Demo Direct Bank;02.01.2026;02.01.2026;Alex Example;DE09000000000000000001;;Transfer;Emergency fund;150,00;EUR;;;;;
+Savings account;DE25000000000000000004;XXXXXXXXXXX;Demo Direct Bank;31.12.2025;31.12.2025;Demo Direct Bank;;;Interest;Interest 2025;86,64;EUR;;;;;
+Savings account;DE25000000000000000004;XXXXXXXXXXX;Demo Direct Bank;01.12.2025;01.12.2025;Alex Example;DE09000000000000000001;;Transfer;Emergency fund;150,00;EUR;;;;;
+Savings account;DE25000000000000000004;XXXXXXXXXXX;Demo Direct Bank;03.11.2025;03.11.2025;Alex Example;DE09000000000000000001;;Transfer;Emergency fund;150,00;EUR;;;;;

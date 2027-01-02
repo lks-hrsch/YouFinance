@@ -1,0 +1,20 @@
+Bezeichnung Auftragskonto;IBAN Auftragskonto;BIC Auftragskonto;Bankname Auftragskonto;Buchungstag;Valutadatum;Name Zahlungsbeteiligter;IBAN Zahlungsbeteiligter;BIC (SWIFT-Code) Zahlungsbeteiligter;Buchungstext;Verwendungszweck;Betrag;Waehrung;Saldo nach Buchung;Bemerkung;Gekennzeichneter Umsatz;Glaeubiger ID;Mandatsreferenz
+Holiday savings;DE95000000000000000005;XXXXXXXXXXX;Demo Direct Bank;12.12.2026;12.12.2026;Geschenkeladen Schleife;;;Card payment;;-157,95;EUR;;;;;
+Holiday savings;DE95000000000000000005;XXXXXXXXXXX;Demo Direct Bank;01.12.2026;01.12.2026;Alex Example;DE09000000000000000001;;Transfer;Holidays;175,00;EUR;;;;;
+Holiday savings;DE95000000000000000005;XXXXXXXXXXX;Demo Direct Bank;02.11.2026;02.11.2026;Alex Example;DE09000000000000000001;;Transfer;Holidays;175,00;EUR;;;;;
+Holiday savings;DE95000000000000000005;XXXXXXXXXXX;Demo Direct Bank;17.10.2026;17.10.2026;Ferienhaus Muster;;;Card payment;;-580,17;EUR;;;;;
+Holiday savings;DE95000000000000000005;XXXXXXXXXXX;Demo Direct Bank;01.10.2026;01.10.2026;Alex Example;DE09000000000000000001;;Transfer;Holidays;175,00;EUR;;;;;
+Holiday savings;DE95000000000000000005;XXXXXXXXXXX;Demo Direct Bank;01.09.2026;01.09.2026;Alex Example;DE09000000000000000001;;Transfer;Holidays;175,00;EUR;;;;;
+Holiday savings;DE95000000000000000005;XXXXXXXXXXX;Demo Direct Bank;03.08.2026;03.08.2026;Alex Example;DE09000000000000000001;;Transfer;Holidays;175,00;EUR;;;;;
+Holiday savings;DE95000000000000000005;XXXXXXXXXXX;Demo Direct Bank;01.07.2026;01.07.2026;Alex Example;DE09000000000000000001;;Transfer;Holidays;175,00;EUR;;;;;
+Holiday savings;DE95000000000000000005;XXXXXXXXXXX;Demo Direct Bank;15.06.2026;15.06.2026;Ferienhaus Muster;;;Card payment;;-490,45;EUR;;;;;
+Holiday savings;DE95000000000000000005;XXXXXXXXXXX;Demo Direct Bank;01.06.2026;01.06.2026;Alex Example;DE09000000000000000001;;Transfer;Holidays;175,00;EUR;;;;;
+Holiday savings;DE95000000000000000005;XXXXXXXXXXX;Demo Direct Bank;04.05.2026;04.05.2026;Alex Example;DE09000000000000000001;;Transfer;Holidays;175,00;EUR;;;;;
+Holiday savings;DE95000000000000000005;XXXXXXXXXXX;Demo Direct Bank;01.04.2026;01.04.2026;Alex Example;DE09000000000000000001;;Transfer;Holidays;175,00;EUR;;;;;
+Holiday savings;DE95000000000000000005;XXXXXXXXXXX;Demo Direct Bank;02.03.2026;02.03.2026;Alex Example;DE09000000000000000001;;Transfer;Holidays;175,00;EUR;;;;;
+Holiday savings;DE95000000000000000005;XXXXXXXXXXX;Demo Direct Bank;18.02.2026;18.02.2026;Ferienhaus Muster;;;Card payment;;-510,39;EUR;;;;;
+Holiday savings;DE95000000000000000005;XXXXXXXXXXX;Demo Direct Bank;02.02.2026;02.02.2026;Alex Example;DE09000000000000000001;;Transfer;Holidays;175,00;EUR;;;;;
+Holiday savings;DE95000000000000000005;XXXXXXXXXXX;Demo Direct Bank;02.01.2026;02.01.2026;Alex Example;DE09000000000000000001;;Transfer;Holidays;175,00;EUR;;;;;
+Holiday savings;DE95000000000000000005;XXXXXXXXXXX;Demo Direct Bank;12.12.2025;12.12.2025;Geschenkeladen Schleife;;;Card payment;;-114,58;EUR;;;;;
+Holiday savings;DE95000000000000000005;XXXXXXXXXXX;Demo Direct Bank;01.12.2025;01.12.2025;Alex Example;DE09000000000000000001;;Transfer;Holidays;175,00;EUR;;;;;
+Holiday savings;DE95000000000000000005;XXXXXXXXXXX;Demo Direct Bank;03.11.2025;03.11.2025;Alex Example;DE09000000000000000001;;Transfer;Holidays;175,00;EUR;;;;;

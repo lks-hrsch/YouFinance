@@ -1,0 +1,1472 @@
+{
+  "format": "youfinance-plan",
+  "version": 1,
+  "settings": {
+    "birth_year": 1994,
+    "withdrawal_rate": 0.04,
+    "real_return": 0.05,
+    "capital_gains_tax": 0.26375,
+    "coast_target": 600000,
+    "coast_ages": [50, 55, 60, 67],
+    "saving_rate_target": 0.25,
+    "emergency_fund_target_months": 6,
+    "consumer_goods_max_share": 0.3,
+    "cars_max_share": 0.1,
+    "yearly_loss_max_share": 0.05,
+    "tax_allowance_limit": 1000,
+    "reserve_account": "Bills account",
+    "reserve_pots": ["Yearly bills"],
+    "refill_day": 1,
+    "rules": ["Save first, spend the rest.", "No consumer loans."]
+  },
+  "accounts": [
+    {
+      "name": "Main account",
+      "kind": "checking",
+      "institution": "Demo Bank",
+      "balances": [
+        {
+          "date": "2025-12-31",
+          "amount": 1630.4
+        },
+        {
+          "date": "2026-01-31",
+          "amount": 1408.05
+        },
+        {
+          "date": "2026-02-28",
+          "amount": 1669.7
+        },
+        {
+          "date": "2026-03-31",
+          "amount": 1713.34
+        },
+        {
+          "date": "2026-04-30",
+          "amount": 1370.99
+        },
+        {
+          "date": "2026-05-31",
+          "amount": 1632.64
+        },
+        {
+          "date": "2026-06-30",
+          "amount": 1676.29
+        },
+        {
+          "date": "2026-07-31",
+          "amount": 1333.93
+        },
+        {
+          "date": "2026-08-31",
+          "amount": 1595.58
+        },
+        {
+          "date": "2026-09-30",
+          "amount": 1639.23
+        },
+        {
+          "date": "2026-10-31",
+          "amount": 1296.88
+        },
+        {
+          "date": "2026-11-30",
+          "amount": 1558.52
+        },
+        {
+          "date": "2026-12-31",
+          "amount": 2982.17
+        }
+      ]
+    },
+    {
+      "name": "Bills account",
+      "kind": "checking",
+      "institution": "Demo Bank",
+      "balances": [
+        {
+          "date": "2025-12-31",
+          "amount": 96.3
+        },
+        {
+          "date": "2026-01-31",
+          "amount": 135.93
+        },
+        {
+          "date": "2026-02-28",
+          "amount": 93.56
+        },
+        {
+          "date": "2026-03-31",
+          "amount": 170.19
+        },
+        {
+          "date": "2026-04-30",
+          "amount": 74.82
+        },
+        {
+          "date": "2026-05-31",
+          "amount": 154.45
+        },
+        {
+          "date": "2026-06-30",
+          "amount": 112.08
+        },
+        {
+          "date": "2026-07-31",
+          "amount": 188.71
+        },
+        {
+          "date": "2026-08-31",
+          "amount": 93.34
+        },
+        {
+          "date": "2026-09-30",
+          "amount": 172.97
+        },
+        {
+          "date": "2026-10-31",
+          "amount": 130.6
+        },
+        {
+          "date": "2026-11-30",
+          "amount": 207.23
+        },
+        {
+          "date": "2026-12-31",
+          "amount": 151.86
+        }
+      ]
+    },
+    {
+      "name": "Daily life card",
+      "kind": "checking",
+      "institution": "Demo Bank",
+      "balances": [
+        {
+          "date": "2025-12-31",
+          "amount": 210.0
+        },
+        {
+          "date": "2026-01-31",
+          "amount": 128.11
+        },
+        {
+          "date": "2026-02-28",
+          "amount": 236.22
+        },
+        {
+          "date": "2026-03-31",
+          "amount": 124.34
+        },
+        {
+          "date": "2026-04-30",
+          "amount": 232.45
+        },
+        {
+          "date": "2026-05-31",
+          "amount": 120.56
+        },
+        {
+          "date": "2026-06-30",
+          "amount": 228.68
+        },
+        {
+          "date": "2026-07-31",
+          "amount": 116.79
+        },
+        {
+          "date": "2026-08-31",
+          "amount": 224.9
+        },
+        {
+          "date": "2026-09-30",
+          "amount": 113.01
+        },
+        {
+          "date": "2026-10-31",
+          "amount": 221.12
+        },
+        {
+          "date": "2026-11-30",
+          "amount": 109.24
+        },
+        {
+          "date": "2026-12-31",
+          "amount": 187.35
+        }
+      ]
+    },
+    {
+      "name": "Savings account",
+      "kind": "savings",
+      "institution": "Demo Direct Bank",
+      "emergency_fund": true,
+      "interest_rate": 0.0175,
+      "balances": [
+        {
+          "date": "2025-12-31",
+          "amount": 4200.0
+        },
+        {
+          "date": "2026-01-31",
+          "amount": 4379.17
+        },
+        {
+          "date": "2026-02-28",
+          "amount": 4558.33
+        },
+        {
+          "date": "2026-03-31",
+          "amount": 4737.5
+        },
+        {
+          "date": "2026-04-30",
+          "amount": 4916.67
+        },
+        {
+          "date": "2026-05-31",
+          "amount": 5095.83
+        },
+        {
+          "date": "2026-06-30",
+          "amount": 5275.0
+        },
+        {
+          "date": "2026-07-31",
+          "amount": 5454.17
+        },
+        {
+          "date": "2026-08-31",
+          "amount": 5633.33
+        },
+        {
+          "date": "2026-09-30",
+          "amount": 5812.5
+        },
+        {
+          "date": "2026-10-31",
+          "amount": 5991.67
+        },
+        {
+          "date": "2026-11-30",
+          "amount": 6170.83
+        },
+        {
+          "date": "2026-12-31",
+          "amount": 6350.0
+        }
+      ]
+    },
+    {
+      "name": "Holiday savings",
+      "kind": "savings",
+      "institution": "Demo Direct Bank",
+      "interest_rate": 0.0175,
+      "balances": [
+        {
+          "date": "2025-12-31",
+          "amount": 640.0
+        },
+        {
+          "date": "2026-01-31",
+          "amount": 952.08
+        },
+        {
+          "date": "2026-02-28",
+          "amount": 364.17
+        },
+        {
+          "date": "2026-03-31",
+          "amount": 616.25
+        },
+        {
+          "date": "2026-04-30",
+          "amount": 878.33
+        },
+        {
+          "date": "2026-05-31",
+          "amount": 1040.42
+        },
+        {
+          "date": "2026-06-30",
+          "amount": 452.5
+        },
+        {
+          "date": "2026-07-31",
+          "amount": 704.58
+        },
+        {
+          "date": "2026-08-31",
+          "amount": 966.67
+        },
+        {
+          "date": "2026-09-30",
+          "amount": 1128.75
+        },
+        {
+          "date": "2026-10-31",
+          "amount": 540.83
+        },
+        {
+          "date": "2026-11-30",
+          "amount": 792.92
+        },
+        {
+          "date": "2026-12-31",
+          "amount": 905.0
+        }
+      ]
+    },
+    {
+      "name": "Cat savings",
+      "kind": "savings",
+      "institution": "Demo Direct Bank",
+      "balances": [
+        {
+          "date": "2025-12-31",
+          "amount": 180.0
+        },
+        {
+          "date": "2026-01-31",
+          "amount": 199.38
+        },
+        {
+          "date": "2026-02-28",
+          "amount": 218.75
+        },
+        {
+          "date": "2026-03-31",
+          "amount": 238.12
+        },
+        {
+          "date": "2026-04-30",
+          "amount": 257.5
+        },
+        {
+          "date": "2026-05-31",
+          "amount": 276.88
+        },
+        {
+          "date": "2026-06-30",
+          "amount": 296.25
+        },
+        {
+          "date": "2026-07-31",
+          "amount": 315.62
+        },
+        {
+          "date": "2026-08-31",
+          "amount": 335.0
+        },
+        {
+          "date": "2026-09-30",
+          "amount": 354.38
+        },
+        {
+          "date": "2026-10-31",
+          "amount": 373.75
+        },
+        {
+          "date": "2026-11-30",
+          "amount": 393.12
+        },
+        {
+          "date": "2026-12-31",
+          "amount": 412.5
+        }
+      ]
+    },
+    {
+      "name": "Depot",
+      "kind": "depot",
+      "institution": "Demo Broker",
+      "balances": [
+        {
+          "date": "2025-12-31",
+          "amount": 13890.0
+        },
+        {
+          "date": "2026-01-31",
+          "amount": 14328.03
+        },
+        {
+          "date": "2026-02-28",
+          "amount": 15756.07
+        },
+        {
+          "date": "2026-03-31",
+          "amount": 16369.1
+        },
+        {
+          "date": "2026-04-30",
+          "amount": 17632.14
+        },
+        {
+          "date": "2026-05-31",
+          "amount": 17760.17
+        },
+        {
+          "date": "2026-06-30",
+          "amount": 19188.21
+        },
+        {
+          "date": "2026-07-31",
+          "amount": 19801.24
+        },
+        {
+          "date": "2026-08-31",
+          "amount": 21064.28
+        },
+        {
+          "date": "2026-09-30",
+          "amount": 21192.31
+        },
+        {
+          "date": "2026-10-31",
+          "amount": 22620.35
+        },
+        {
+          "date": "2026-11-30",
+          "amount": 23233.38
+        },
+        {
+          "date": "2026-12-31",
+          "amount": 24186.42
+        }
+      ]
+    },
+    {
+      "name": "Crypto wallet",
+      "kind": "crypto",
+      "institution": "Demo Exchange",
+      "balances": [
+        {
+          "date": "2025-12-31",
+          "amount": 640.0
+        },
+        {
+          "date": "2026-01-31",
+          "amount": 569.89
+        },
+        {
+          "date": "2026-02-28",
+          "amount": 659.77
+        },
+        {
+          "date": "2026-03-31",
+          "amount": 699.66
+        },
+        {
+          "date": "2026-04-30",
+          "amount": 539.54
+        },
+        {
+          "date": "2026-05-31",
+          "amount": 629.43
+        },
+        {
+          "date": "2026-06-30",
+          "amount": 669.32
+        },
+        {
+          "date": "2026-07-31",
+          "amount": 509.2
+        },
+        {
+          "date": "2026-08-31",
+          "amount": 599.09
+        },
+        {
+          "date": "2026-09-30",
+          "amount": 638.97
+        },
+        {
+          "date": "2026-10-31",
+          "amount": 478.86
+        },
+        {
+          "date": "2026-11-30",
+          "amount": 568.74
+        },
+        {
+          "date": "2026-12-31",
+          "amount": 518.63
+        }
+      ]
+    },
+    {
+      "name": "Kitchen loan",
+      "kind": "loan",
+      "institution": "Demo Loan Bank",
+      "interest_rate": 0.0099,
+      "monthly_payment": 120,
+      "payment_from": "2024-10-01",
+      "balances": [
+        {
+          "date": "2025-12-31",
+          "amount": -5960.0
+        },
+        {
+          "date": "2026-01-31",
+          "amount": -5844.53
+        },
+        {
+          "date": "2026-02-28",
+          "amount": -5729.05
+        },
+        {
+          "date": "2026-03-31",
+          "amount": -5613.58
+        },
+        {
+          "date": "2026-04-30",
+          "amount": -5498.1
+        },
+        {
+          "date": "2026-05-31",
+          "amount": -5382.63
+        },
+        {
+          "date": "2026-06-30",
+          "amount": -5267.16
+        },
+        {
+          "date": "2026-07-31",
+          "amount": -5151.68
+        },
+        {
+          "date": "2026-08-31",
+          "amount": -5036.21
+        },
+        {
+          "date": "2026-09-30",
+          "amount": -4920.73
+        },
+        {
+          "date": "2026-10-31",
+          "amount": -4805.26
+        },
+        {
+          "date": "2026-11-30",
+          "amount": -4689.78
+        },
+        {
+          "date": "2026-12-31",
+          "amount": -4574.31
+        }
+      ]
+    },
+    {
+      "name": "Shared flat account",
+      "kind": "checking",
+      "institution": "Demo Bank",
+      "shared": true,
+      "note": "Joint account for the flat",
+      "balances": [
+        {
+          "date": "2026-12-31",
+          "amount": 312.4
+        }
+      ]
+    },
+    {
+      "name": "Old savings account",
+      "kind": "savings",
+      "institution": "Demo Old Bank",
+      "hidden": true,
+      "balances": [
+        {
+          "date": "2026-02-28",
+          "amount": 0
+        }
+      ]
+    }
+  ],
+  "pots": [
+    {
+      "name": "Yearly bills",
+      "account": "Bills account"
+    },
+    {
+      "name": "Daily life",
+      "account": "Daily life card"
+    },
+    {
+      "name": "Cat",
+      "group": "Reserves",
+      "account": "Cat savings",
+      "cap": 800,
+      "note": "Vet bills"
+    },
+    {
+      "name": "Repairs",
+      "group": "Reserves",
+      "cap": 300
+    },
+    {
+      "name": "Holidays",
+      "account": "Holiday savings"
+    },
+    {
+      "name": "Depot",
+      "group": "Wealth",
+      "account": "Depot"
+    },
+    {
+      "name": "Emergency fund",
+      "group": "Wealth",
+      "account": "Savings account"
+    }
+  ],
+  "budget_items": [
+    {
+      "name": "Salary",
+      "kind": "income",
+      "area": "work",
+      "amount": 3100,
+      "due_date": "2026-01-28",
+      "sort_order": 10
+    },
+    {
+      "name": "Tutoring",
+      "kind": "income",
+      "area": "work",
+      "amount": 180,
+      "sort_order": 20
+    },
+    {
+      "name": "Rent",
+      "kind": "expense",
+      "area": "housing",
+      "amount": 1180,
+      "cost_type": "fixed",
+      "split_by": 2,
+      "shared_with": "Sam",
+      "debit": "full",
+      "others_pay_days_after": 0,
+      "due_date": "2026-01-03",
+      "covered_by_emergency_fund": true,
+      "sort_order": 30
+    },
+    {
+      "name": "Electricity",
+      "kind": "expense",
+      "area": "housing",
+      "amount": 74,
+      "cost_type": "fixed",
+      "split_by": 2,
+      "shared_with": "Sam",
+      "debit": "share",
+      "due_date": "2026-01-15",
+      "covered_by_emergency_fund": true,
+      "sort_order": 40
+    },
+    {
+      "name": "Internet",
+      "kind": "expense",
+      "area": "housing",
+      "amount": 40,
+      "cost_type": "fixed",
+      "split_by": 2,
+      "shared_with": "Sam",
+      "debit": "share",
+      "due_date": "2026-01-10",
+      "covered_by_emergency_fund": true,
+      "sort_order": 50
+    },
+    {
+      "name": "Broadcasting fee",
+      "kind": "expense",
+      "area": "housing",
+      "amount": 55.08,
+      "cost_type": "fixed",
+      "interval_months": 3,
+      "split_by": 2,
+      "shared_with": "Sam",
+      "debit": "full",
+      "others_pay_days_after": 5,
+      "due_date": "2026-02-15",
+      "pot": "Yearly bills",
+      "covered_by_emergency_fund": true,
+      "sort_order": 60
+    },
+    {
+      "name": "Mobile phone",
+      "kind": "expense",
+      "area": "communication",
+      "amount": 14.99,
+      "cost_type": "fixed",
+      "due_date": "2026-01-07",
+      "covered_by_emergency_fund": true,
+      "sort_order": 70
+    },
+    {
+      "name": "Public transport ticket",
+      "kind": "expense",
+      "area": "mobility",
+      "amount": 63,
+      "cost_type": "fixed",
+      "due_date": "2026-01-01",
+      "covered_by_emergency_fund": true,
+      "sort_order": 80
+    },
+    {
+      "name": "Bank account",
+      "kind": "expense",
+      "area": "finance",
+      "amount": 4.9,
+      "cost_type": "fixed",
+      "due_date": "2026-01-31",
+      "covered_by_emergency_fund": true,
+      "sort_order": 90
+    },
+    {
+      "name": "Gym",
+      "kind": "expense",
+      "area": "health",
+      "amount": 29.9,
+      "cost_type": "fixed",
+      "essential": false,
+      "due_date": "2026-01-02",
+      "sort_order": 100
+    },
+    {
+      "name": "Music streaming",
+      "kind": "expense",
+      "area": "leisure",
+      "amount": 17.99,
+      "cost_type": "fixed",
+      "essential": false,
+      "split_by": 3,
+      "shared_with": "family plan",
+      "debit": "full",
+      "others_pay_days_after": 14,
+      "due_date": "2026-01-20",
+      "sort_order": 110
+    },
+    {
+      "name": "Cloud storage",
+      "kind": "expense",
+      "area": "communication",
+      "amount": 99.99,
+      "cost_type": "fixed",
+      "interval_months": 12,
+      "essential": false,
+      "due_date": "2026-06-11",
+      "pot": "Yearly bills",
+      "sort_order": 120
+    },
+    {
+      "name": "Cinema pass",
+      "kind": "expense",
+      "area": "leisure",
+      "amount": 22.5,
+      "cost_type": "fixed",
+      "essential": false,
+      "valid_to": "2026-10-31",
+      "sort_order": 130
+    },
+    {
+      "name": "Liability insurance",
+      "kind": "expense",
+      "area": "insurance",
+      "amount": 62.4,
+      "cost_type": "security",
+      "interval_months": 12,
+      "due_date": "2026-03-01",
+      "pot": "Yearly bills",
+      "covered_by_emergency_fund": true,
+      "sort_order": 140
+    },
+    {
+      "name": "Household insurance",
+      "kind": "expense",
+      "area": "insurance",
+      "amount": 88.2,
+      "cost_type": "security",
+      "interval_months": 12,
+      "split_by": 2,
+      "shared_with": "Sam",
+      "debit": "full",
+      "others_pay_days_after": 10,
+      "due_date": "2026-11-01",
+      "pot": "Yearly bills",
+      "covered_by_emergency_fund": true,
+      "sort_order": 150
+    },
+    {
+      "name": "Disability insurance",
+      "kind": "expense",
+      "area": "insurance",
+      "amount": 58.3,
+      "cost_type": "security",
+      "due_date": "2026-01-01",
+      "covered_by_emergency_fund": true,
+      "sort_order": 160
+    },
+    {
+      "name": "Travel insurance",
+      "kind": "expense",
+      "area": "insurance",
+      "amount": 36,
+      "cost_type": "security",
+      "interval_months": 12,
+      "essential": false,
+      "due_date": "2026-05-20",
+      "pot": "Yearly bills",
+      "sort_order": 170
+    },
+    {
+      "name": "Dental insurance",
+      "kind": "expense",
+      "area": "health",
+      "amount": 19.5,
+      "cost_type": "security",
+      "essential": false,
+      "due_date": "2026-01-01",
+      "sort_order": 180
+    },
+    {
+      "name": "Groceries",
+      "kind": "expense",
+      "area": "food",
+      "amount": 310,
+      "cost_type": "variable",
+      "pot": "Daily life",
+      "covered_by_emergency_fund": true,
+      "sort_order": 190
+    },
+    {
+      "name": "Household goods",
+      "kind": "expense",
+      "area": "housing",
+      "amount": 35,
+      "cost_type": "variable",
+      "pot": "Daily life",
+      "covered_by_emergency_fund": true,
+      "sort_order": 200
+    },
+    {
+      "name": "Cat food and litter",
+      "kind": "expense",
+      "area": "pets",
+      "amount": 48,
+      "cost_type": "variable",
+      "pot": "Cat",
+      "covered_by_emergency_fund": true,
+      "sort_order": 210
+    },
+    {
+      "name": "Vet",
+      "kind": "expense",
+      "area": "pets",
+      "amount": 240,
+      "cost_type": "variable",
+      "interval_months": 12,
+      "pot": "Cat",
+      "covered_by_emergency_fund": true,
+      "sort_order": 220
+    },
+    {
+      "name": "Bike repairs",
+      "kind": "expense",
+      "area": "mobility",
+      "amount": 150,
+      "cost_type": "variable",
+      "interval_months": 12,
+      "pot": "Repairs",
+      "sort_order": 230
+    },
+    {
+      "name": "Eating out",
+      "kind": "expense",
+      "area": "food",
+      "amount": 90,
+      "cost_type": "variable",
+      "essential": false,
+      "pot": "Daily life",
+      "sort_order": 240
+    },
+    {
+      "name": "Clothes",
+      "kind": "expense",
+      "area": "personal",
+      "amount": 420,
+      "cost_type": "variable",
+      "interval_months": 12,
+      "essential": false,
+      "pot": "Daily life",
+      "sort_order": 250
+    },
+    {
+      "name": "Holidays",
+      "kind": "expense",
+      "area": "leisure",
+      "amount": 1800,
+      "cost_type": "variable",
+      "interval_months": 12,
+      "essential": false,
+      "pot": "Holidays",
+      "sort_order": 260
+    },
+    {
+      "name": "Presents",
+      "kind": "expense",
+      "area": "leisure",
+      "amount": 300,
+      "cost_type": "variable",
+      "interval_months": 12,
+      "essential": false,
+      "pot": "Holidays",
+      "sort_order": 270
+    },
+    {
+      "name": "Health insurance supplement",
+      "kind": "expense",
+      "area": "health",
+      "amount": 12,
+      "cost_type": "security",
+      "paid_by": "employer",
+      "sort_order": 280
+    },
+    {
+      "name": "Savings plan world fund",
+      "kind": "saving",
+      "area": "investing",
+      "amount": 450,
+      "pot": "Depot",
+      "due_date": "2026-01-05",
+      "sort_order": 290
+    },
+    {
+      "name": "Savings plan technology",
+      "kind": "saving",
+      "area": "investing",
+      "amount": 100,
+      "pot": "Depot",
+      "due_date": "2026-01-05",
+      "sort_order": 300
+    },
+    {
+      "name": "Emergency fund",
+      "kind": "saving",
+      "area": "safety",
+      "amount": 150,
+      "pot": "Emergency fund",
+      "valid_to": "2027-06-30",
+      "sort_order": 310
+    },
+    {
+      "name": "Emergency fund",
+      "kind": "saving",
+      "area": "safety",
+      "amount": 50,
+      "pot": "Emergency fund",
+      "valid_from": "2027-07-01",
+      "sort_order": 320
+    }
+  ],
+  "securities": [
+    {
+      "isin": "IE00DEM0WLD9",
+      "name": "Demo World Index Fund",
+      "kind": "fund",
+      "holdings_as_of": "2026-12-30",
+      "holdings_source": "Demo data",
+      "holdings": [
+        {
+          "isin": "US0378331005",
+          "name": "Apple Inc",
+          "ticker": "AAPL",
+          "weight": 0.095,
+          "country": "United States",
+          "sector": "Information Technology",
+          "asset_class": "Equity"
+        },
+        {
+          "isin": "US5949181045",
+          "name": "Microsoft Corp",
+          "ticker": "MSFT",
+          "weight": 0.0825,
+          "country": "United States",
+          "sector": "Information Technology",
+          "asset_class": "Equity"
+        },
+        {
+          "isin": "US67066G1040",
+          "name": "NVIDIA Corp",
+          "ticker": "NVDA",
+          "weight": 0.0975,
+          "country": "United States",
+          "sector": "Information Technology",
+          "asset_class": "Equity"
+        },
+        {
+          "isin": "US0231351067",
+          "name": "Amazon.com Inc",
+          "ticker": "AMZN",
+          "weight": 0.065,
+          "country": "United States",
+          "sector": "Consumer Discretionary",
+          "asset_class": "Equity"
+        },
+        {
+          "isin": "US02079K3059",
+          "name": "Alphabet Inc Class A",
+          "ticker": "GOOGL",
+          "weight": 0.04,
+          "country": "United States",
+          "sector": "Communication",
+          "asset_class": "Equity"
+        },
+        {
+          "isin": "US02079K1079",
+          "name": "Alphabet Inc Class C",
+          "ticker": "GOOG",
+          "weight": 0.035,
+          "country": "United States",
+          "sector": "Communication",
+          "asset_class": "Equity"
+        },
+        {
+          "isin": "US30303M1027",
+          "name": "Meta Platforms Inc",
+          "ticker": "META",
+          "weight": 0.0425,
+          "country": "United States",
+          "sector": "Communication",
+          "asset_class": "Equity"
+        },
+        {
+          "isin": "DE0007164600",
+          "name": "SAP SE",
+          "ticker": "SAP",
+          "weight": 0.031,
+          "country": "Germany",
+          "sector": "Information Technology",
+          "asset_class": "Equity"
+        },
+        {
+          "isin": "NL0010273215",
+          "name": "ASML Holding NV",
+          "ticker": "ASML",
+          "weight": 0.034,
+          "country": "Netherlands",
+          "sector": "Information Technology",
+          "asset_class": "Equity"
+        },
+        {
+          "isin": "CH0038863350",
+          "name": "Nestle SA",
+          "ticker": "NESN",
+          "weight": 0.042,
+          "country": "Switzerland",
+          "sector": "Consumer Staples",
+          "asset_class": "Equity"
+        },
+        {
+          "isin": "CH0012032048",
+          "name": "Roche Holding AG",
+          "ticker": "ROG",
+          "weight": 0.039,
+          "country": "Switzerland",
+          "sector": "Health Care",
+          "asset_class": "Equity"
+        },
+        {
+          "isin": "JP3633400001",
+          "name": "Toyota Motor Corp",
+          "ticker": "7203",
+          "weight": 0.041,
+          "country": "Japan",
+          "sector": "Consumer Discretionary",
+          "asset_class": "Equity"
+        },
+        {
+          "isin": "GB0009895292",
+          "name": "AstraZeneca PLC",
+          "ticker": "AZN",
+          "weight": 0.036,
+          "country": "United Kingdom",
+          "sector": "Health Care",
+          "asset_class": "Equity"
+        },
+        {
+          "isin": "GB00BP6MXD84",
+          "name": "Shell PLC",
+          "ticker": "SHEL",
+          "weight": 0.038,
+          "country": "United Kingdom",
+          "sector": "Energy",
+          "asset_class": "Equity"
+        },
+        {
+          "isin": "FR0000121014",
+          "name": "LVMH Moet Hennessy Louis Vuitton SE",
+          "ticker": "MC",
+          "weight": 0.033,
+          "country": "France",
+          "sector": "Consumer Discretionary",
+          "asset_class": "Equity"
+        },
+        {
+          "isin": "US46625H1005",
+          "name": "JPMorgan Chase & Co",
+          "ticker": "JPM",
+          "weight": 0.064,
+          "country": "United States",
+          "sector": "Financials",
+          "asset_class": "Equity"
+        },
+        {
+          "isin": "DE0007236101",
+          "name": "Siemens AG",
+          "ticker": "SIE",
+          "weight": 0.037,
+          "country": "Germany",
+          "sector": "Industrials",
+          "asset_class": "Equity"
+        },
+        {
+          "isin": "DE0008404005",
+          "name": "Allianz SE",
+          "ticker": "ALV",
+          "weight": 0.0305,
+          "country": "Germany",
+          "sector": "Financials",
+          "asset_class": "Equity"
+        },
+        {
+          "isin": "US1912161007",
+          "name": "Coca-Cola Co",
+          "ticker": "KO",
+          "weight": 0.052,
+          "country": "United States",
+          "sector": "Consumer Staples",
+          "asset_class": "Equity"
+        },
+        {
+          "isin": "US4781601046",
+          "name": "Johnson & Johnson",
+          "ticker": "JNJ",
+          "weight": 0.061,
+          "country": "United States",
+          "sector": "Health Care",
+          "asset_class": "Equity"
+        },
+        {
+          "name": "EUR Cash",
+          "weight": 0.004,
+          "asset_class": "Cash"
+        }
+      ]
+    },
+    {
+      "isin": "IE00DEM0TEC2",
+      "name": "Demo Technology Fund",
+      "kind": "fund",
+      "holdings_as_of": "2026-11-30",
+      "holdings_source": "Demo data, top 5 only",
+      "holdings": [
+        {
+          "isin": "US67066G1040",
+          "name": "NVIDIA Corp",
+          "ticker": "NVDA",
+          "weight": 0.22,
+          "country": "United States",
+          "sector": "Information Technology",
+          "asset_class": "Equity"
+        },
+        {
+          "isin": "US0378331005",
+          "name": "Apple Inc",
+          "ticker": "AAPL",
+          "weight": 0.185,
+          "country": "United States",
+          "sector": "Information Technology",
+          "asset_class": "Equity"
+        },
+        {
+          "isin": "US5949181045",
+          "name": "Microsoft Corp",
+          "ticker": "MSFT",
+          "weight": 0.14,
+          "country": "United States",
+          "sector": "Information Technology",
+          "asset_class": "Equity"
+        },
+        {
+          "isin": "NL0010273215",
+          "name": "ASML Holding NV",
+          "ticker": "ASML",
+          "weight": 0.055,
+          "country": "Netherlands",
+          "sector": "Information Technology",
+          "asset_class": "Equity"
+        },
+        {
+          "isin": "DE0007164600",
+          "name": "SAP SE",
+          "ticker": "SAP",
+          "weight": 0.0325,
+          "country": "Germany",
+          "sector": "Information Technology",
+          "asset_class": "Equity"
+        }
+      ]
+    },
+    {
+      "isin": "LU00DEM0EMK5",
+      "name": "Demo Emerging Markets Fund",
+      "kind": "fund"
+    },
+    {
+      "isin": "US0378331005",
+      "name": "Apple Inc",
+      "kind": "stock",
+      "country": "United States",
+      "sector": "Information Technology"
+    },
+    {
+      "isin": "DE0007164600",
+      "name": "SAP SE",
+      "kind": "stock",
+      "country": "Germany",
+      "sector": "Information Technology"
+    },
+    {
+      "isin": "LU00DEM0MMF8",
+      "name": "Demo Money Market Fund",
+      "kind": "money_market"
+    },
+    {
+      "isin": "DE00DEM0GLD7",
+      "name": "Demo Gold ETC",
+      "kind": "commodity"
+    },
+    {
+      "name": "Bitcoin",
+      "kind": "crypto"
+    }
+  ],
+  "positions": [
+    {
+      "account": "Depot",
+      "security": "IE00DEM0WLD9",
+      "quantity": 118.4,
+      "value": 14630.27,
+      "as_of": "2026-12-31"
+    },
+    {
+      "account": "Depot",
+      "security": "IE00DEM0TEC2",
+      "quantity": 61.25,
+      "value": 3180.9,
+      "as_of": "2026-12-31"
+    },
+    {
+      "account": "Depot",
+      "security": "LU00DEM0EMK5",
+      "quantity": 40,
+      "value": 1204.05,
+      "as_of": "2026-12-31"
+    },
+    {
+      "account": "Depot",
+      "security": "US0378331005",
+      "quantity": 6,
+      "value": 1611.6,
+      "as_of": "2026-12-31"
+    },
+    {
+      "account": "Depot",
+      "security": "DE0007164600",
+      "quantity": 4,
+      "value": 859.2,
+      "as_of": "2026-12-31"
+    },
+    {
+      "account": "Depot",
+      "security": "LU00DEM0MMF8",
+      "quantity": 12,
+      "value": 1700.4,
+      "as_of": "2026-12-31",
+      "emergency_fund": true
+    },
+    {
+      "account": "Depot",
+      "security": "DE00DEM0GLD7",
+      "quantity": 10,
+      "value": 1000,
+      "as_of": "2026-12-31"
+    },
+    {
+      "account": "Crypto wallet",
+      "security": "Bitcoin",
+      "quantity": 0.0068,
+      "value": 518.63,
+      "as_of": "2026-12-31"
+    }
+  ],
+  "assets": [
+    {
+      "name": "Cargo bike",
+      "group": "bikes",
+      "value": 1900,
+      "yearly_loss_rate": 0.15,
+      "as_of": "2026-12-31"
+    },
+    {
+      "name": "Laptop and phone",
+      "group": "tech",
+      "value": 1150,
+      "yearly_loss_rate": 0.3,
+      "as_of": "2026-12-31"
+    },
+    {
+      "name": "Furniture",
+      "group": "furniture",
+      "value": 2400,
+      "yearly_loss_rate": 0.1,
+      "as_of": "2026-12-31"
+    }
+  ],
+  "goals": [
+    {
+      "kind": "step",
+      "position": 1,
+      "text": "1,000 € emergency fund",
+      "metric": "emergency_fund",
+      "target": 1000,
+      "reached_at": "2024-03-31"
+    },
+    {
+      "kind": "step",
+      "position": 2,
+      "text": "Pay off expensive debt",
+      "reached_at": "2024-09-30"
+    },
+    {
+      "kind": "step",
+      "position": 3,
+      "text": "Emergency fund for 6 months",
+      "metric": "emergency_fund_months",
+      "target": 6,
+      "due_date": "2027-09-30"
+    },
+    {
+      "kind": "step",
+      "position": 4,
+      "text": "Save 25 % of income"
+    },
+    {
+      "kind": "step",
+      "position": 5,
+      "text": "Pay off the kitchen loan",
+      "metric": "debts",
+      "target": 0
+    },
+    {
+      "kind": "yearly",
+      "position": 1,
+      "text": "Portfolio of 32,000 €",
+      "metric": "portfolio",
+      "target": 32000,
+      "due_date": "2027-12-31"
+    },
+    {
+      "kind": "yearly",
+      "position": 2,
+      "text": "Put together all documents for the tax return",
+      "due_date": "2027-07-31"
+    },
+    {
+      "kind": "milestone",
+      "position": 1,
+      "text": "First 10,000 €",
+      "metric": "portfolio",
+      "target": 10000,
+      "reached_at": "2025-06-30"
+    },
+    {
+      "kind": "milestone",
+      "position": 2,
+      "text": "50,000 € portfolio",
+      "metric": "portfolio",
+      "target": 50000
+    },
+    {
+      "kind": "milestone",
+      "position": 3,
+      "text": "100,000 € net worth",
+      "metric": "net_worth",
+      "target": 100000
+    }
+  ],
+  "tax_allowances": [
+    {
+      "year": 2027,
+      "institution": "Demo Broker",
+      "granted": 700,
+      "used": 0,
+      "as_of": "2026-12-31"
+    },
+    {
+      "year": 2027,
+      "institution": "Demo Direct Bank",
+      "granted": 300,
+      "used": 0,
+      "as_of": "2026-12-31"
+    },
+    {
+      "year": 2026,
+      "institution": "Demo Broker",
+      "granted": 700,
+      "used": 412.35,
+      "as_of": "2026-12-31"
+    },
+    {
+      "year": 2026,
+      "institution": "Demo Direct Bank",
+      "granted": 300,
+      "used": 96.1,
+      "as_of": "2026-12-31"
+    },
+    {
+      "year": 2026,
+      "institution": "Demo Exchange",
+      "used": 18.2,
+      "as_of": "2026-12-31",
+      "note": "Foreign broker: declare in the tax return"
+    }
+  ],
+  "evaluations": [
+    {
+      "key": "switch-electricity",
+      "title": "Did switching the electricity provider pay off?",
+      "status": "Yes, 84 € saved",
+      "as_of": "2026-12-15",
+      "period_from": "2026-01-01",
+      "period_to": "2026-12-15",
+      "figures": [
+        {
+          "label": "Old tariff",
+          "amount": 972
+        },
+        {
+          "label": "New tariff",
+          "amount": 888
+        },
+        {
+          "label": "Saved",
+          "amount": 84
+        },
+        {
+          "label": "Saved in percent",
+          "text": "8.6 %"
+        }
+      ]
+    }
+  ]
+}

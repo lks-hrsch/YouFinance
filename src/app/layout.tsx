@@ -14,9 +14,9 @@ export default function RootLayout({
 }) {
   return (
     <html lang="en" suppressHydrationWarning>
-      <body>
+      <body className="bg-plane">
         <Navigation />
-        <main className="p-8">{children}</main>
+        <main className="mx-auto max-w-[100rem] px-6 py-5">{children}</main>
       </body>
     </html>
   );

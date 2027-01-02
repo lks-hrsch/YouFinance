@@ -137,3 +137,81 @@ impl BankingApi for LocalMTA {
         })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use diesel::{
+        connection::SimpleConnection,
+        prelude::*,
+    };
+
+    use super::*;
+    use crate::{
+        database::test_connection,
+        schema::transactions,
+    };
+
+    const UP: &str = include_str!("../../../../migrations/2027-01-02-000000-0000_put_days_of_mt940_files_right/up.sql");
+
+    /// Every sync reads the files again and looks for day, amount and both IBANs. So what an older version stored from
+    /// them has to have the days that the parser finds today.
+    #[test]
+    fn stored_transactions_get_the_days_of_the_parser() {
+        let line = |tag61: &str| format!(":61:{}D20,00NDDTNONREF\n:86:105?00TEXT?31DE00XXXXXXXXXXXXXXX\n", tag61);
+        let days = ["2611301202", "2612021203", "2612310102", "2701011230", "2612081208", "2611291202"];
+        let file = format!(":20:X\n:25:12345678/1\n{}-", days.map(line).concat());
+        let read = parse_mta(file.as_bytes(), 1).unwrap();
+
+        let mut connection = test_connection();
+        connection
+            .batch_execute(
+                "INSERT INTO bank_accounts (id, name) VALUES (1, 'Giro');
+                 INSERT INTO providers (id, name, config_json) VALUES (1, 'LocalMTA', '{}'), (2, 'LocalCSV', '{}');",
+            )
+            .unwrap();
+        // as it was stored: the value date first, and both in its year. Then one from a CSV file, and one from nowhere
+        let other = [("2026-12-15", "2026-12-14"), ("2026-12-16", "2026-12-14")].map(|(booked, value)| {
+            (booked.to_string(), value.to_string(), None)
+        });
+        let old = days.map(|day| {
+            let year = &day[..2];
+            let date = |monthday: &str| format!("20{}-{}-{}", year, &monthday[..2], &monthday[2..]);
+            (date(&day[2..6]), date(&day[6..]), Some("12345678/1"))
+        });
+        for (id, (booked, value, own)) in (1..).zip(old.iter().chain(&other)) {
+            diesel::insert_into(transactions::table)
+                .values((
+                    transactions::id.eq(id),
+                    transactions::bank_account_id.eq(1),
+                    transactions::amount_minor.eq(-2000),
+                    transactions::currency_code.eq("EUR"),
+                    transactions::booking_date.eq(booked),
+                    transactions::value_date.eq(value),
+                    transactions::debtor_iban.eq(*own),
+                    transactions::creditor_iban.eq("DE00XXXXXXXXXXXXXXX"),
+                ))
+                .execute(&mut connection)
+                .unwrap();
+        }
+        connection
+            .batch_execute(
+                "INSERT INTO transaction_providers (transaction_id, provider_id)
+                 SELECT id, CASE WHEN id <= 6 THEN 1 ELSE 2 END FROM transactions WHERE id <= 7",
+            )
+            .unwrap();
+
+        connection.batch_execute(UP).unwrap();
+        let stored: Vec<(String, Option<String>, Option<String>)> = transactions::table
+            .select((transactions::booking_date, transactions::value_date, transactions::debtor_iban))
+            .order(transactions::id)
+            .load(&mut connection)
+            .unwrap();
+        for (stored, read) in stored.iter().zip(&read).take(5) {
+            let expected = (read.booking_date.clone(), read.value_date.clone(), read.debtor_iban.clone());
+            assert_eq!(*stored, expected);
+        }
+        // equal to the first one now. As long as the table allows that only once, it has lost the own account number
+        assert_eq!((stored[5].0.as_str(), stored[5].1.as_deref()), ("2026-12-02", Some("2026-11-29")));
+        assert_eq!((stored[6].0.as_str(), stored[7].0.as_str()), ("2026-12-15", "2026-12-16"));
+    }
+}

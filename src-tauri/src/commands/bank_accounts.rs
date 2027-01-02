@@ -411,6 +411,10 @@ pub fn delete_bank_account_internal(
         .execute(connection)
         .map_err(|e| format!("Error deleting bank_account_providers: {}", e))?;
 
+    // Delete what planning knows about the account
+    crate::planning::store::forget_account(connection, bank_account_id)
+        .map_err(|e| format!("Error deleting planning data: {}", e))?;
+
     // Delete the bank account
     diesel::delete(bank_accounts_dsl::bank_accounts.filter(bank_accounts_dsl::id.eq(bank_account_id)))
         .execute(connection)
